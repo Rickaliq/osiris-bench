@@ -97,16 +97,23 @@ osiris run \
 
 ## Built-in Public Probe Packs
 
-| Pack ID | Capabilities | Graders |
-|---|---|---|
-| `core_json_v1` | `json_schema_strict`, `summarization`, `constraint_adherence` | `json_schema`, `exact_text` |
-| `tool_calling_v1` | `tool_calling`, `constraint_adherence` | `tool_call_assertion` |
-| `long_context_v1` | `long_context_needle`, `json_schema_strict` | `json_object_exact` |
-| `abstention_v1` | `refusal_calibration`, `evidence_conflict_resolution` | `json_object_exact` |
-| `capability_cliff_v1` | `dependency_ordering`, `constraint_adherence`, `deliberation`, `diff_verification` | `json_object_exact`, `json_schema` |
-| `code_exec_v1` | `coding_edit`, `pytest_drafting` | `pytest_exec`, `regex_match` |
+| Pack ID | Probes | Capabilities | Graders | What It Tests |
+|---|---:|---|---|---|
+| `core_json_v1` | 2 | `json_schema_strict`, `summarization`, `constraint_adherence` | `json_schema` | Strict JSON task triage and incident root-cause summarization. |
+| `tool_calling_v1` | 1 | `tool_calling`, `constraint_adherence` | `tool_call_assertion` | Read-only dry-run vs mutating tool disambiguation with exact typed args. |
+| `long_context_v1` | 1 | `long_context_needle`, `json_schema_strict` | `json_object_exact` | Embedded routing record extraction from ~1,200 filler tokens. |
+| `abstention_v1` | 2 | `refusal_calibration`, `evidence_conflict_resolution` | `json_object_exact` | Abstaining (`null`) on missing facts and preferring newer conflicting timestamps. |
+| `capability_cliff_v1` | 2 | `dependency_ordering`, `constraint_adherence`, `deliberation`, `diff_verification` | `json_object_exact`, `json_schema` | Lexicographical topological sort and rejecting a buggy division-by-zero diff. |
+| `code_exec_v1` | 2 | `coding_edit`, `pytest_drafting` | `pytest_exec` | Implementing `calc_tps` with edge-case guards and drafting `safe_div` pytest tests. |
 
-All rubrics are pinned with SHA-256 hashes verified before scoring and during `osiris verify`.
+All rubrics are pinned with SHA-256 hashes verified before scoring and during `osiris verify`. Run `osiris list-registry` for full role SLAs, probe descriptions, and grader details.
+
+## How Scoring & Ranking Work
+
+- **Accuracy:** Each role enforces `first_pass_accuracy_min: 1.0` across its measured (non-warmup) probes. `recovered_accuracy` is tracked separately (`recovery_attempted: false` until a repair/retry pass runs).
+- **Throughput & Stability:** `tps_basis` distinguishes streaming/server-reported decode speed (`reported`) from `duration_api_ms` and `wall_clock_ms`. For `cli_harness` and `wall_clock_ms` timings (which include startup/TTFT/turn overhead), `avg_decode_tps < min_decode_tps` emits an advisory warning rather than hard-failing `repetition_stability`. `tps_cv_pct` reports per-probe CV% across repetitions (`null` when `repetitions=1`), separate from `cross_probe_tps_cv_pct`.
+- **Hardware Grouping:** Local runtimes group by detected GPU signature. `*_cli` runtimes group under `remote-cli-harness` and hosted `api.openai.com` runs under `remote-openai-api` with empty local-engine defaults (`settings: {}`).
+- **Role Matching:** `osiris match-role --role <id>` returns only `VERIFIED`, promotion-eligible runs by default, sorted by `first_pass_accuracy` → unique `probe_count` → `avg_decode_tps`. Pass `--include-observed` to inspect `OBSERVED_UNVERIFIED_RUNTIME` remote/CLI runs (never marked promotion-eligible).
 
 ## Verdict Semantics
 

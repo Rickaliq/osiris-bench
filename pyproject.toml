@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "osiris-bench"
-version = "0.2.3"
+version = "0.2.4"
 description = "Fail-closed, receipt-backed local & API LLM benchmarking suite with 6-axis preflight, applied-config conformance, and a static HTML explorer."
 readme = "README.md"
 requires-python = ">=3.11"

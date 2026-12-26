@@ -13,11 +13,11 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.45; }
-.wrap { max-width: 1400px; margin: 0 auto; padding: 1.4rem; }
+.wrap { max-width: 1440px; margin: 0 auto; padding: 1.4rem; }
 header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.75rem; margin-bottom: 1rem; }
 h1 { margin: 0; font-size: 1.45rem; letter-spacing: -0.02em; }
-.sub { color: var(--muted); font-size: 0.85rem; }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.sub { color: var(--muted); font-size: 0.82rem; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
 .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 0.9rem; }
 .kpi .lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .kpi .val { font-size: 1.35rem; font-weight: 700; margin-top: 0.15rem; font-variant-numeric: tabular-nums; }
@@ -25,18 +25,41 @@ h1 { margin: 0; font-size: 1.45rem; letter-spacing: -0.02em; }
 input, select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 0.4rem 0.65rem; font-size: 0.84rem; }
 input[type=search] { flex: 1; min-width: 220px; }
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.95rem; margin-bottom: 1rem; overflow-x: auto; }
-.panel h2 { margin: 0 0 0.7rem; font-size: 1rem; }
-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-th, td { padding: 0.52rem 0.62rem; border-bottom: 1px solid var(--border); text-align: left; }
-th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
-.num { text-align: right; font-variant-numeric: tabular-nums; }
-.pill { display: inline-block; padding: 0.14rem 0.5rem; border-radius: 999px; font-size: 0.7rem; font-weight: 700; white-space: nowrap; }
+.panel h2 { margin: 0 0 0.65rem; font-size: 1rem; }
+.panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; margin-bottom: 0.65rem; }
+.panel-head h2 { margin: 0; }
+.legend-row { display: flex; flex-wrap: wrap; gap: 0.9rem; font-size: 0.78rem; color: var(--muted); }
+.legend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0.6rem; }
+.legend-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.75rem; font-size: 0.8rem; }
+.legend-card p { margin: 0.3rem 0 0; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+th, td { padding: 0.52rem 0.58rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+tr.run-row { cursor: pointer; transition: background 0.12s; }
+tr.run-row:hover { background: rgba(110, 168, 254, 0.06); }
+tr.detail-row td { background: #0e131c; padding: 0.75rem 0.9rem; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pill { display: inline-block; padding: 0.14rem 0.5rem; border-radius: 999px; font-size: 0.69rem; font-weight: 700; white-space: nowrap; }
 .pill.VERIFIED { background: var(--ok-bg); color: var(--ok); }
 .pill.OBSERVED_UNVERIFIED_RUNTIME { background: var(--info-bg); color: var(--info); }
 .pill.APPLIED_UNVERIFIED { background: var(--warn-bg); color: var(--warn); }
 .pill.FAILED { background: var(--err-bg); color: var(--err); }
-.scatter { width: 100%; height: 280px; background: #0e131c; border-radius: 8px; border: 1px solid var(--border); }
+.tag { display: inline-block; padding: 0.08rem 0.38rem; border-radius: 5px; font-size: 0.68rem; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); margin-top: 0.15rem; }
+.tag.warn { color: var(--warn); border-color: #6b4e16; background: var(--warn-bg); }
+.scatter { width: 100%; height: 290px; background: #0e131c; border-radius: 8px; border: 1px solid var(--border); }
 .empty { color: var(--muted); text-align: center; padding: 2rem; }
+details summary { cursor: pointer; font-weight: 600; font-size: 0.92rem; color: var(--text); list-style: none; }
+details summary::-webkit-details-marker { display: none; }
+details summary::before { content: "▸ "; color: var(--accent); }
+details[open] summary::before { content: "▾ "; }
+.ref-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0.7rem; margin-top: 0.75rem; }
+.ref-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 0.7rem 0.85rem; font-size: 0.8rem; }
+.ref-card h3 { margin: 0 0 0.25rem; font-size: 0.88rem; }
+.ref-card ul { margin: 0.35rem 0 0; padding-left: 1.1rem; color: var(--muted); }
+.ok-txt { color: var(--ok); font-weight: 600; }
+.err-txt { color: var(--err); font-weight: 600; }
+.warn-box { background: var(--warn-bg); border: 1px solid #6b4e16; color: var(--warn); border-radius: 6px; padding: 0.45rem 0.65rem; font-size: 0.78rem; margin-bottom: 0.6rem; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; }
 </style>
 </head>
 <body>
@@ -52,7 +75,7 @@ th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-
   <section class="kpis" id="kpis"></section>
 
   <section class="filters">
-    <input type="search" id="q" placeholder="Filter by model, runtime, role, or run ID...">
+    <input type="search" id="q" placeholder="Filter by model, runtime, role, pack, or run ID...">
     <select id="hwFilter"><option value="">All hardware</option></select>
     <select id="roleFilter"><option value="">All roles</option></select>
     <select id="verdictFilter">
@@ -65,13 +88,40 @@ th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-
   </section>
 
   <section class="panel">
-    <h2>Accuracy vs Decode Throughput (tok/s)</h2>
-    <svg id="chart" class="scatter" viewBox="0 0 900 280" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="panel-head">
+      <h2>Accuracy vs Decode Throughput (tok/s)</h2>
+      <div class="legend-row">
+        <span>● streaming / reported</span>
+        <span>◆ duration_api_ms</span>
+        <span>■ wall_clock_ms (advisory)</span>
+      </div>
+    </div>
+    <svg id="chart" class="scatter" viewBox="0 0 900 290" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="sub" style="margin-top:0.45rem">Note: Timing bases are not directly comparable across shapes; identical coordinates receive slight vertical jitter so stacked points stay clickable/hoverable.</div>
   </section>
 
   <section class="panel">
-    <h2>Indexed Runs</h2>
+    <div class="panel-head">
+      <h2>Indexed Runs</h2>
+      <div class="sub">Click any row to inspect per-probe pass/fail results, timing basis, and warnings.</div>
+    </div>
     <div id="tableWrap"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Verdict Semantics</h2>
+    <div class="legend-grid" id="verdictLegend"></div>
+  </section>
+
+  <section class="panel">
+    <details>
+      <summary>Roles &amp; Built-in Probe Packs Reference</summary>
+      <div class="sub" style="margin-top:0.35rem">Hash-pinned deterministic checks; rubrics are SHA-256 verified before scoring and during <code>osiris verify</code>.</div>
+      <h3 style="margin:0.9rem 0 0.2rem;font-size:0.86rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em">Roles</h3>
+      <div class="ref-grid" id="rolesRef"></div>
+      <h3 style="margin:1rem 0 0.2rem;font-size:0.86rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em">Probe Packs</h3>
+      <div class="ref-grid" id="packsRef"></div>
+    </details>
   </section>
 </div>
 
@@ -79,6 +129,7 @@ th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-
 <script>
 const DATA = JSON.parse(document.getElementById("osiris-data").textContent);
 const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 
 $("meta").textContent = `Generated ${DATA.generated_at} · ${DATA.summary.total_runs} runs across ${DATA.hardware_signatures.length} hardware profile(s)`;
 
@@ -98,7 +149,83 @@ for (const role of DATA.roles) {
   const o = document.createElement("option"); o.value = role; o.textContent = role; $("roleFilter").appendChild(o);
 }
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const legend = DATA.verdict_legend || {};
+$("verdictLegend").innerHTML = Object.entries(legend).map(([k, desc]) =>
+  `<div class="legend-card"><span class="pill ${esc(k)}">${esc(k)}</span><p>${esc(desc)}</p></div>`
+).join("");
+
+const rolesMeta = DATA.roles_meta || {};
+$("rolesRef").innerHTML = Object.entries(rolesMeta).map(([rid, info]) => {
+  const sla = info.slas || {};
+  return `<div class="ref-card">
+    <h3>${esc(info.label || rid)} <span class="mono sub">(${esc(rid)})</span></h3>
+    <div class="sub">${esc(info.description || "")}</div>
+    <div style="margin-top:0.4rem">
+      <span class="tag">min_ctx: ${esc(sla.min_ctx ?? "—")}</span>
+      <span class="tag">min_tps: ${esc(sla.min_decode_tps ?? "—")}</span>
+      <span class="tag">fpa_min: ${esc(sla.first_pass_accuracy_min ?? "—")}</span>
+    </div>
+    <div class="sub" style="margin-top:0.35rem">Packs: ${(info.probe_packs || []).map((p) => `<code>${esc(p)}</code>`).join(", ")}</div>
+  </div>`;
+}).join("");
+
+const packMeta = DATA.pack_meta || [];
+$("packsRef").innerHTML = packMeta.map((p) =>
+  `<div class="ref-card">
+    <h3><code>${esc(p.pack_id)}</code> <span class="sub">v${esc(p.version)} · ${p.probe_count} probe(s)</span></h3>
+    <div>${(p.graders || []).map((g) => `<span class="tag">${esc(g)}</span>`).join(" ")}</div>
+    <ul>${(p.probes || []).map((pr) => `<li><strong><code>${esc(pr.probe_id)}</code></strong> (${esc(pr.grader)}): ${esc(pr.description)}</li>`).join("")}</ul>
+  </div>`
+).join("");
+
+const expanded = new Set();
+
+function fmtNum(v, digits = 1) {
+  return v != null ? Number(v).toFixed(digits) : "—";
+}
+function fmtTokens(r) {
+  if (r.prompt_tokens == null && r.completion_tokens == null) return "—";
+  const p = r.prompt_tokens != null ? Number(r.prompt_tokens).toLocaleString() : "?";
+  const c = r.completion_tokens != null ? Number(r.completion_tokens).toLocaleString() : "?";
+  return `${p} / ${c}`;
+}
+function fmtCost(v) {
+  return v != null ? `$${Number(v).toFixed(4)}` : "—";
+}
+function fmtDuration(ms) {
+  return ms != null ? `${(Number(ms) / 1000).toFixed(1)}s` : "—";
+}
+function basisLabel(r) {
+  const b = r.tps_basis || "reported";
+  const adv = r.tps_sla_enforced === false;
+  return `<div class="tag${adv ? " warn" : ""}">${esc(b)}${adv ? " · advisory" : ""}</div>`;
+}
+function detailHtml(r) {
+  const warns = (r.warnings || []).map((w) => `<div class="warn-box">⚠ ${esc(w)}</div>`).join("");
+  const cross = r.cross_probe_tps_cv_pct != null ? ` · Cross-probe TPS spread: ${fmtNum(r.cross_probe_tps_cv_pct)}% (heterogeneous prompts)` : "";
+  const probes = r.probe_results || [];
+  const pRows = probes.map((p) => `<tr>
+    <td class="mono">${esc(p.pack_id)}</td>
+    <td class="mono">${esc(p.probe_id)}</td>
+    <td class="num">${esc(p.repeat_index)}</td>
+    <td class="${p.first_pass_ok ? "ok-txt" : "err-txt"}">${p.first_pass_ok ? "PASS" : "FAIL"}</td>
+    <td class="mono sub">${esc(p.detail || "")}</td>
+    <td class="num">${p.decode_tps != null ? fmtNum(p.decode_tps) : "—"}</td>
+    <td class="num">${fmtDuration(p.total_ms)}</td>
+    <td class="num">${p.prompt_tokens != null ? Number(p.prompt_tokens).toLocaleString() : "—"} / ${p.completion_tokens != null ? Number(p.completion_tokens).toLocaleString() : "—"}</td>
+  </tr>`).join("");
+  return `<tr class="detail-row"><td colspan="10">
+    ${warns}
+    <div class="sub" style="margin-bottom:0.5rem">
+      Run ID: <span class="mono">${esc(r.run_id)}</span> · Packs: ${(r.pack_ids || []).map((x) => `<code>${esc(x)}</code>`).join(", ") || "—"}
+      · Duration: ${fmtDuration(r.total_ms)} · Cost: ${fmtCost(r.cost_usd)}${cross}
+    </div>
+    ${probes.length ? `<table>
+      <thead><tr><th>Pack</th><th>Probe</th><th class="num">Rep</th><th>Result</th><th>Detail</th><th class="num">tok/s</th><th class="num">Time</th><th class="num">In / Out tok</th></tr></thead>
+      <tbody>${pRows}</tbody>
+    </table>` : `<div class="sub">No measured probe samples recorded.</div>`}
+  </td></tr>`;
+}
 
 function render() {
   const q = $("q").value.trim().toLowerCase();
@@ -109,7 +236,8 @@ function render() {
     if (hw && r.hardware_signature !== hw) return false;
     if (role && r.role_id !== role) return false;
     if (verdict && r.verdict !== verdict) return false;
-    if (q && !`${r.model_id} ${r.runtime_id} ${r.role_id} ${r.run_id} ${r.hardware_signature}`.toLowerCase().includes(q)) return false;
+    const hay = `${r.model_id} ${r.runtime_id} ${r.role_id} ${r.run_id} ${r.hardware_signature} ${(r.pack_ids || []).join(" ")}`.toLowerCase();
+    if (q && !hay.includes(q)) return false;
     return true;
   });
 
@@ -122,38 +250,66 @@ function render() {
   $("tableWrap").innerHTML = `<table>
     <thead><tr>
       <th>Model</th><th>Role</th><th>Runtime</th><th>Hardware</th>
-      <th class="num">First-Pass</th><th class="num">Decode tok/s</th><th class="num">CV%</th>
-      <th>Verdict</th><th>Recorded</th>
+      <th class="num">Probes</th><th class="num">First-Pass</th>
+      <th class="num">Decode tok/s</th><th class="num">Repeat CV%</th>
+      <th class="num">Tokens (In/Out)</th><th>Verdict</th>
     </tr></thead>
-    <tbody>${rows.map((r) => `<tr>
-      <td><strong>${esc(r.model_id)}</strong><div class="sub">${esc(r.settings_hash)}</div></td>
-      <td>${esc(r.role_id)}</td>
-      <td>${esc(r.runtime_id)} <span class="sub">(${esc(r.mode)})</span></td>
-      <td>${esc(r.hardware_signature)}</td>
-      <td class="num">${r.first_pass_accuracy != null ? (r.first_pass_accuracy * 100).toFixed(1) + "%" : "—"}</td>
-      <td class="num">${r.avg_decode_tps != null ? Number(r.avg_decode_tps).toFixed(1) : "—"}</td>
-      <td class="num">${r.tps_cv_pct != null ? Number(r.tps_cv_pct).toFixed(1) + "%" : "—"}</td>
-      <td><span class="pill ${esc(r.verdict)}">${esc(r.verdict)}</span></td>
-      <td class="sub">${esc(r.recorded_at)}</td>
-    </tr>`).join("")}</tbody>
+    <tbody>${rows.map((r) => {
+      const packsTitle = esc((r.pack_ids || []).join(", "));
+      const isOpen = expanded.has(r.run_id);
+      return `<tr class="run-row" data-run-id="${esc(r.run_id)}">
+        <td><strong>${esc(r.model_id)}</strong><div class="sub mono">${esc(r.run_id)}</div></td>
+        <td title="${esc((rolesMeta[r.role_id] || {}).description || "")}">${esc(r.role_id)}</td>
+        <td>${esc(r.runtime_id)} <span class="sub">(${esc(r.mode)})</span></td>
+        <td class="mono">${esc(r.hardware_signature)}</td>
+        <td class="num" title="${packsTitle}">${esc(r.probe_count ?? r.sample_count)}<div class="sub">${(r.pack_ids || []).length || "?"} pack(s)</div></td>
+        <td class="num">${r.first_pass_accuracy != null ? (r.first_pass_accuracy * 100).toFixed(1) + "%" : "—"}</td>
+        <td class="num">${fmtNum(r.avg_decode_tps)}${basisLabel(r)}</td>
+        <td class="num" title="Per-probe CV across repetitions (— when repetitions=1)">${r.tps_cv_pct != null ? fmtNum(r.tps_cv_pct) + "%" : "—"}</td>
+        <td class="num">${fmtTokens(r)}${r.cost_usd != null ? `<div class="sub">${fmtCost(r.cost_usd)}</div>` : ""}</td>
+        <td><span class="pill ${esc(r.verdict)}">${esc(r.verdict)}</span><div class="sub">${esc(r.recorded_at)}</div></td>
+      </tr>${isOpen ? detailHtml(r) : ""}`;
+    }).join("")}</tbody>
   </table>`;
+
+  $("tableWrap").querySelectorAll("tr.run-row").forEach((tr) => {
+    tr.addEventListener("click", () => {
+      const id = tr.getAttribute("data-run-id");
+      if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
+      render();
+    });
+  });
 
   const pts = rows.filter((r) => r.avg_decode_tps != null && r.first_pass_accuracy != null);
   const maxTps = Math.max(20, ...pts.map((p) => Number(p.avg_decode_tps))) * 1.1;
   const colorMap = { VERIFIED: "#4ade80", OBSERVED_UNVERIFIED_RUNTIME: "#38bdf8", APPLIED_UNVERIFIED: "#fbbf24", FAILED: "#fb7185" };
   let svg = `<line x1="60" y1="240" x2="870" y2="240" stroke="#263044"/><line x1="60" y1="20" x2="60" y2="240" stroke="#263044"/>`;
-  svg += `<text x="465" y="268" text-anchor="middle" fill="#8f9bb0" font-size="11">Decode Throughput (tok/s)</text>`;
-  svg += `<text x="18" y="135" text-anchor="middle" fill="#8f9bb0" font-size="11" transform="rotate(-90 18 135)">First-Pass Accuracy</text>`;
+  svg += `<text x="465" y="274" text-anchor="middle" fill="#8f9bb0" font-size="11">Decode Throughput (tok/s)</text>`;
+  svg += `<text x="18" y="130" text-anchor="middle" fill="#8f9bb0" font-size="11" transform="rotate(-90 18 130)">First-Pass Accuracy</text>`;
   for (const pct of [0, 0.5, 1]) {
     const y = 240 - pct * 210;
     svg += `<line x1="60" y1="${y}" x2="870" y2="${y}" stroke="#1d2535" stroke-dasharray="4 4"/>`;
     svg += `<text x="52" y="${y + 4}" text-anchor="end" fill="#8f9bb0" font-size="10">${Math.round(pct * 100)}%</text>`;
   }
+  const seenBuckets = new Map();
   for (const p of pts) {
     const x = 60 + (Number(p.avg_decode_tps) / maxTps) * 800;
-    const y = 240 - Number(p.first_pass_accuracy) * 210;
+    const baseY = 240 - Number(p.first_pass_accuracy) * 210;
+    const key = `${Math.round(x / 10)}_${Math.round(baseY / 10)}`;
+    const idx = seenBuckets.get(key) || 0;
+    seenBuckets.set(key, idx + 1);
+    const y = baseY + (idx % 2 === 0 ? idx * 6 : -idx * 6);
     const c = colorMap[p.verdict] || "#6ea8fe";
-    svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" fill="${c}" fill-opacity="0.88" stroke="#0b0e14" stroke-width="1.5"><title>${esc(p.model_id)} (${esc(p.role_id)}): ${(p.first_pass_accuracy*100).toFixed(1)}% @ ${p.avg_decode_tps} tok/s [${esc(p.verdict)}]</title></circle>`;
+    const basis = p.tps_basis || "reported";
+    const title = `${esc(p.model_id)} (${esc(p.role_id)}, ${esc(p.probe_count)} probes): ${(p.first_pass_accuracy * 100).toFixed(1)}% @ ${p.avg_decode_tps} tok/s [${basis}] [${esc(p.verdict)}]`;
+    if (basis.includes("wall_clock_ms")) {
+      svg += `<rect x="${(x - 6.5).toFixed(1)}" y="${(y - 6.5).toFixed(1)}" width="13" height="13" rx="2" fill="${c}" fill-opacity="0.88" stroke="#0b0e14" stroke-width="1.5"><title>${title}</title></rect>`;
+    } else if (basis.includes("duration_api_ms")) {
+      const d = `${x.toFixed(1)},${(y - 8).toFixed(1)} ${(x + 8).toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${(y + 8).toFixed(1)} ${(x - 8).toFixed(1)},${y.toFixed(1)}`;
+      svg += `<polygon points="${d}" fill="${c}" fill-opacity="0.88" stroke="#0b0e14" stroke-width="1.5"><title>${title}</title></polygon>`;
+    } else {
+      svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" fill="${c}" fill-opacity="0.88" stroke="#0b0e14" stroke-width="1.5"><title>${title}</title></circle>`;
+    }
   }
   $("chart").innerHTML = svg;
 }

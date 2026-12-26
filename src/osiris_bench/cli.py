@@ -88,6 +88,12 @@ def main(argv: list[str] | None = None) -> int:
     p_match = sub.add_parser("match-role", help="Find highest-ranked VERIFIED run matching a role.")
     p_match.add_argument("--role", required=True)
     p_match.add_argument("--hardware-signature", default=None)
+    p_match.add_argument(
+        "--include-observed",
+        action="store_true",
+        default=False,
+        help="Also include OBSERVED_UNVERIFIED_RUNTIME (remote/CLI) runs in ranking (never marked promotion-eligible).",
+    )
     p_match.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
 
     p_index = sub.add_parser("index", help="Manage the rebuildable osiris.sqlite3 index.")
@@ -122,13 +128,27 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 except Exception as exc:
                     cli_runtimes[name] = {"available": False, "error": str(exc)}
+        roles = load_roles()
+        role_details = {
+            rid: {
+                "label": str(raw.get("label") or rid),
+                "description": str(raw.get("description") or ""),
+                "modality": str(raw.get("modality") or "text"),
+                "required_capabilities": list(raw.get("required_capabilities") or []),
+                "min_vram_gib": float(raw.get("min_vram_gib") or 0.0),
+                "slas": dict(raw.get("slas") or {}),
+                "probe_packs": list(raw.get("probe_packs") or []),
+            }
+            for rid, raw in sorted(roles.items())
+        }
         _print_json(
             {
                 "runtimes": sorted(adapters.keys()),
                 "cli_runtimes": cli_runtimes,
                 "modalities": sorted(SUPPORTED_MODALITIES),
                 "graders": sorted(SUPPORTED_GRADERS),
-                "roles": sorted(load_roles().keys()),
+                "roles": sorted(roles.keys()),
+                "role_details": role_details,
                 "probe_packs": list_probe_packs(),
             }
         )
@@ -193,9 +213,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "match-role":
         store = IndexStore(args.index_db)
-        res = store.match_role(args.role, hardware_signature=args.hardware_signature)
+        res = store.match_role(
+            args.role,
+            hardware_signature=args.hardware_signature,
+            include_observed=bool(args.include_observed),
+        )
         _print_json(res)
-        return 0 if res.get("status") == "MATCHED" else 1
+        return 0 if res.get("status") in {"MATCHED", "MATCHED_OBSERVED"} else 1
 
     if args.command == "index" and args.index_cmd == "rebuild":
         store = IndexStore(args.index_db)

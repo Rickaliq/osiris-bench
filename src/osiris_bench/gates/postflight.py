@@ -44,6 +44,10 @@ def _check_first_pass_grading(
             "truncated_count": truncated,
             "first_pass_accuracy": fpa,
             "recovered_accuracy": rca,
+            "recovery_attempted": any(
+                r.get("recovered_ok") is not None and r.get("recovered_ok") != r.get("first_pass_ok")
+                for r in warm
+            ),
             "errors": errors,
         },
         fpa,
@@ -72,22 +76,26 @@ def _check_repetition_stability(
     warnings: list[str] = []
 
     avg_tps = round(sum(tps_vals) / len(tps_vals), 2) if tps_vals else None
-    cv_pct: float | None = None
+    cross_probe_cv_pct: float | None = None
     if len(tps_vals) >= 2 and avg_tps and avg_tps > 0:
         var = sum((v - avg_tps) ** 2 for v in tps_vals) / len(tps_vals)
-        cv_pct = round((math.sqrt(var) / avg_tps) * 100.0, 2)
+        cross_probe_cv_pct = round((math.sqrt(var) / avg_tps) * 100.0, 2)
 
     by_probe: dict[str, list[float]] = {}
     for r in tps_samples:
         by_probe.setdefault(str(r.get("probe_id") or "probe"), []).append(float(r["decode_tps"]))
+    repeat_cv_vals: list[float] = []
     for pid, vals in sorted(by_probe.items()):
         if len(vals) >= 2:
             p_avg = sum(vals) / len(vals)
             if p_avg > 0:
                 p_var = sum((v - p_avg) ** 2 for v in vals) / len(vals)
                 p_cv = (math.sqrt(p_var) / p_avg) * 100.0
+                repeat_cv_vals.append(p_cv)
                 if p_cv > max_cv_pct:
                     errors.append(f"Probe '{pid}' decode TPS CV ({p_cv:.2f}%) > max_tps_cv_pct ({max_cv_pct}%)")
+    # Report repeat CV% only when at least one probe had >=2 measured repetitions.
+    cv_pct: float | None = round(max(repeat_cv_vals), 2) if repeat_cv_vals else None
 
     if min_tps > 0 and avg_tps is not None and avg_tps < min_tps:
         if tps_sla_enforced:
@@ -105,6 +113,7 @@ def _check_repetition_stability(
         "measured_tps_count": len(tps_vals),
         "avg_decode_tps": avg_tps,
         "tps_cv_pct": cv_pct,
+        "cross_probe_tps_cv_pct": cross_probe_cv_pct,
         "tps_basis": tps_basis_values[0] if len(tps_basis_values) == 1 else (tps_basis_values or None),
         "tps_sla_enforced": tps_sla_enforced,
         "warnings": warnings,

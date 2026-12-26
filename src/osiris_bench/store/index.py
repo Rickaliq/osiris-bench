@@ -43,8 +43,19 @@ class IndexStore:
                     verdict TEXT NOT NULL,
                     promotion_eligible INTEGER NOT NULL DEFAULT 0,
                     first_pass_accuracy REAL,
+                    recovered_accuracy REAL,
                     avg_decode_tps REAL,
                     tps_cv_pct REAL,
+                    cross_probe_tps_cv_pct REAL,
+                    tps_basis TEXT,
+                    tps_sla_enforced INTEGER,
+                    pack_ids_json TEXT NOT NULL DEFAULT '[]',
+                    probe_count INTEGER NOT NULL DEFAULT 0,
+                    cost_usd REAL,
+                    total_ms REAL,
+                    prompt_tokens INTEGER,
+                    completion_tokens INTEGER,
+                    warnings_json TEXT NOT NULL DEFAULT '[]',
                     dossier_sha256 TEXT NOT NULL,
                     samples_json TEXT NOT NULL DEFAULT '[]'
                 );
@@ -54,6 +65,23 @@ class IndexStore:
                     ON indexed_runs (role_id, verdict, promotion_eligible);
                 """
             )
+            existing = {r["name"] for r in con.execute("PRAGMA table_info(indexed_runs)").fetchall()}
+            migrations = {
+                "recovered_accuracy": "REAL",
+                "cross_probe_tps_cv_pct": "REAL",
+                "tps_basis": "TEXT",
+                "tps_sla_enforced": "INTEGER",
+                "pack_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+                "probe_count": "INTEGER NOT NULL DEFAULT 0",
+                "cost_usd": "REAL",
+                "total_ms": "REAL",
+                "prompt_tokens": "INTEGER",
+                "completion_tokens": "INTEGER",
+                "warnings_json": "TEXT NOT NULL DEFAULT '[]'",
+            }
+            for col, col_type in migrations.items():
+                if col not in existing:
+                    con.execute(f"ALTER TABLE indexed_runs ADD COLUMN {col} {col_type}")
 
     def index_run_dir(self, run_dir: Path | str) -> dict[str, Any]:
         """Read a receipt bundle directory and upsert it into osiris.sqlite3."""
@@ -64,6 +92,51 @@ class IndexStore:
 
         target = dossier.get("target") or {}
         stab = (verdict.get("checks") or {}).get("repetition_stability") or {}
+        samples = campaign.get("samples") or []
+        warm_samples = [s for s in samples if s.get("phase") != "warmup"]
+        pack_ids = list(campaign.get("probe_pack_ids") or sorted({str(s.get("pack_id")) for s in warm_samples if s.get("pack_id")}))
+        unique_probes = {(str(s.get("pack_id") or ""), str(s.get("probe_id") or "")) for s in warm_samples if s.get("probe_id")}
+
+        def _sum_opt(key: str, *, as_int: bool = False) -> float | int | None:
+            vals = [
+                (s.get("normalized_result") or {}).get(key)
+                for s in warm_samples
+                if isinstance((s.get("normalized_result") or {}).get(key), (int, float))
+            ]
+            if not vals:
+                return None
+            total = sum(vals)
+            return int(total) if as_int else round(float(total), 6)
+
+        raw_basis = stab.get("tps_basis")
+        if isinstance(raw_basis, list):
+            tps_basis = ",".join(str(b) for b in raw_basis if b) or None
+        elif raw_basis:
+            tps_basis = str(raw_basis)
+        else:
+            meta_bases = sorted({str((s.get("metadata") or {}).get("tps_basis")) for s in warm_samples if (s.get("metadata") or {}).get("tps_basis")})
+            tps_basis = ",".join(meta_bases) or None
+
+        sla_enf = stab.get("tps_sla_enforced")
+        tps_sla_enforced = int(bool(sla_enf)) if isinstance(sla_enf, bool) else None
+
+        # Keep legacy pre-v0.2.4 cross-probe CV out of repeat CV column.
+        probe_counts: dict[str, int] = {}
+        for s in warm_samples:
+            pid = str(s.get("probe_id") or "")
+            if pid:
+                probe_counts[pid] = probe_counts.get(pid, 0) + 1
+        has_repeats = any(c >= 2 for c in probe_counts.values())
+        if "cross_probe_tps_cv_pct" in stab:
+            tps_cv_pct = stab.get("tps_cv_pct")
+            cross_probe_cv = stab.get("cross_probe_tps_cv_pct")
+        elif has_repeats:
+            tps_cv_pct = stab.get("tps_cv_pct")
+            cross_probe_cv = None
+        else:
+            tps_cv_pct = None
+            cross_probe_cv = stab.get("tps_cv_pct")
+
         row = {
             "run_id": str(campaign.get("run_id") or rd.name),
             "run_dir": str(rd.resolve()),
@@ -78,10 +151,21 @@ class IndexStore:
             "verdict": str(verdict.get("verdict") or "UNKNOWN"),
             "promotion_eligible": 1 if verdict.get("promotion_eligible") else 0,
             "first_pass_accuracy": verdict.get("first_pass_accuracy"),
+            "recovered_accuracy": verdict.get("recovered_accuracy"),
             "avg_decode_tps": stab.get("avg_decode_tps"),
-            "tps_cv_pct": stab.get("tps_cv_pct"),
+            "tps_cv_pct": tps_cv_pct,
+            "cross_probe_tps_cv_pct": cross_probe_cv,
+            "tps_basis": tps_basis,
+            "tps_sla_enforced": tps_sla_enforced,
+            "pack_ids_json": json.dumps(pack_ids),
+            "probe_count": len(unique_probes),
+            "cost_usd": _sum_opt("cost_usd"),
+            "total_ms": _sum_opt("total_ms"),
+            "prompt_tokens": _sum_opt("prompt_tokens", as_int=True),
+            "completion_tokens": _sum_opt("completion_tokens", as_int=True),
+            "warnings_json": json.dumps(list(stab.get("warnings") or [])),
             "dossier_sha256": str(dossier.get("dossier_sha256") or ""),
-            "samples_json": json.dumps(campaign.get("samples") or []),
+            "samples_json": json.dumps(samples),
         }
         with self._connect() as con:
             con.execute(
@@ -89,20 +173,41 @@ class IndexStore:
                 INSERT INTO indexed_runs (
                     run_id, run_dir, recorded_at, model_id, runtime_id, hardware_signature,
                     role_id, mode, settings_hash, settings_json, verdict, promotion_eligible,
-                    first_pass_accuracy, avg_decode_tps, tps_cv_pct, dossier_sha256, samples_json
+                    first_pass_accuracy, recovered_accuracy, avg_decode_tps, tps_cv_pct,
+                    cross_probe_tps_cv_pct, tps_basis, tps_sla_enforced, pack_ids_json,
+                    probe_count, cost_usd, total_ms, prompt_tokens, completion_tokens,
+                    warnings_json, dossier_sha256, samples_json
                 ) VALUES (
                     :run_id, :run_dir, :recorded_at, :model_id, :runtime_id, :hardware_signature,
                     :role_id, :mode, :settings_hash, :settings_json, :verdict, :promotion_eligible,
-                    :first_pass_accuracy, :avg_decode_tps, :tps_cv_pct, :dossier_sha256, :samples_json
+                    :first_pass_accuracy, :recovered_accuracy, :avg_decode_tps, :tps_cv_pct,
+                    :cross_probe_tps_cv_pct, :tps_basis, :tps_sla_enforced, :pack_ids_json,
+                    :probe_count, :cost_usd, :total_ms, :prompt_tokens, :completion_tokens,
+                    :warnings_json, :dossier_sha256, :samples_json
                 )
                 ON CONFLICT(run_id) DO UPDATE SET
                     run_dir=excluded.run_dir,
                     recorded_at=excluded.recorded_at,
+                    hardware_signature=excluded.hardware_signature,
+                    mode=excluded.mode,
+                    settings_hash=excluded.settings_hash,
+                    settings_json=excluded.settings_json,
                     verdict=excluded.verdict,
                     promotion_eligible=excluded.promotion_eligible,
                     first_pass_accuracy=excluded.first_pass_accuracy,
+                    recovered_accuracy=excluded.recovered_accuracy,
                     avg_decode_tps=excluded.avg_decode_tps,
                     tps_cv_pct=excluded.tps_cv_pct,
+                    cross_probe_tps_cv_pct=excluded.cross_probe_tps_cv_pct,
+                    tps_basis=excluded.tps_basis,
+                    tps_sla_enforced=excluded.tps_sla_enforced,
+                    pack_ids_json=excluded.pack_ids_json,
+                    probe_count=excluded.probe_count,
+                    cost_usd=excluded.cost_usd,
+                    total_ms=excluded.total_ms,
+                    prompt_tokens=excluded.prompt_tokens,
+                    completion_tokens=excluded.completion_tokens,
+                    warnings_json=excluded.warnings_json,
                     dossier_sha256=excluded.dossier_sha256,
                     samples_json=excluded.samples_json
                 """,
@@ -188,13 +293,32 @@ class IndexStore:
             item = dict(r)
             item["settings"] = json.loads(item.pop("settings_json") or "{}")
             item["samples"] = json.loads(item.pop("samples_json") or "[]")
+            item["pack_ids"] = json.loads(item.pop("pack_ids_json", "[]") or "[]")
+            item["warnings"] = json.loads(item.pop("warnings_json", "[]") or "[]")
             item["promotion_eligible"] = bool(item["promotion_eligible"])
+            if item.get("tps_sla_enforced") is not None:
+                item["tps_sla_enforced"] = bool(item["tps_sla_enforced"])
             out.append(item)
         return out
 
-    def match_role(self, role_id: str, *, hardware_signature: str | None = None) -> dict[str, Any]:
-        """Return highest-ranked VERIFIED promotion-eligible run for a role."""
-        clauses = ["role_id = ?", "verdict = 'VERIFIED'", "promotion_eligible = 1"]
+    def match_role(
+        self,
+        role_id: str,
+        *,
+        hardware_signature: str | None = None,
+        include_observed: bool = False,
+    ) -> dict[str, Any]:
+        """Return highest-ranked matching run for a role.
+
+        By default, restricts strictly to VERIFIED promotion-eligible runs.
+        When include_observed=True, also includes OBSERVED_UNVERIFIED_RUNTIME
+        (remote/CLI) runs for exploration without marking them promotion-eligible.
+        """
+        clauses = ["role_id = ?"]
+        if include_observed:
+            clauses.append("verdict IN ('VERIFIED', 'OBSERVED_UNVERIFIED_RUNTIME')")
+        else:
+            clauses.extend(["verdict = 'VERIFIED'", "promotion_eligible = 1"])
         params: list[Any] = [role_id]
         if hardware_signature:
             clauses.append("hardware_signature = ?")
@@ -204,7 +328,10 @@ class IndexStore:
                 f"""
                 SELECT * FROM indexed_runs
                 WHERE {' AND '.join(clauses)}
-                ORDER BY COALESCE(first_pass_accuracy, 0) DESC, COALESCE(avg_decode_tps, 0) DESC
+                ORDER BY
+                    COALESCE(first_pass_accuracy, 0) DESC,
+                    COALESCE(probe_count, 0) DESC,
+                    COALESCE(avg_decode_tps, 0) DESC
                 """,
                 params,
             ).fetchall()
@@ -212,12 +339,29 @@ class IndexStore:
         for r in rows:
             d = dict(r)
             d["settings"] = json.loads(d.pop("settings_json") or "{}")
+            d["pack_ids"] = json.loads(d.pop("pack_ids_json", "[]") or "[]")
+            d["warnings"] = json.loads(d.pop("warnings_json", "[]") or "[]")
             d.pop("samples_json", None)
             d["promotion_eligible"] = bool(d["promotion_eligible"])
+            if d.get("tps_sla_enforced") is not None:
+                d["tps_sla_enforced"] = bool(d["tps_sla_enforced"])
             matches.append(d)
-        return {
-            "status": "MATCHED" if matches else "NO_VERIFIED_MATCH",
+        if not matches:
+            status = "NO_VERIFIED_MATCH"
+        elif matches[0]["verdict"] == "VERIFIED":
+            status = "MATCHED"
+        else:
+            status = "MATCHED_OBSERVED"
+        result: dict[str, Any] = {
+            "status": status,
             "role_id": role_id,
+            "include_observed": include_observed,
             "best": matches[0] if matches else None,
             "matches": matches,
         }
+        if include_observed:
+            result["note"] = (
+                "Includes OBSERVED_UNVERIFIED_RUNTIME runs; TPS values across different "
+                "tps_basis values (reported vs duration_api_ms vs wall_clock_ms) are not apples-to-apples."
+            )
+        return result

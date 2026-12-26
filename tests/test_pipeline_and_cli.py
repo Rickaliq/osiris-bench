@@ -132,8 +132,76 @@ def test_strict_mode_blocks_openai_compat_without_conformance(tmp_path: Path) ->
     assert any(b["code"] == "strict_requires_conformance_runtime" for b in res["dossier"]["blockers"])
 
 
-def test_cli_init_and_list_registry(tmp_path: Path) -> None:
+def test_cli_init_and_list_registry(tmp_path: Path, capsys: Any) -> None:
     cfg_path = tmp_path / "osiris.yaml"
     assert cli_main(["init", "--output", str(cfg_path)]) == 0
     assert cfg_path.is_file()
+    capsys.readouterr()
     assert cli_main(["list-registry"]) == 0
+    reg = json.loads(capsys.readouterr().out)
+    assert "router_triage" in reg["role_details"]
+    assert reg["role_details"]["router_triage"]["label"]
+    core = next(p for p in reg["probe_packs"] if p["pack_id"] == "core_json_v1")
+    assert core["graders"] == ["json_schema"]
+    assert len(core["probes"]) == 2
+    assert core["probes"][0]["description"]
+
+
+def test_repeat_cv_vs_cross_probe_cv_and_observed_match_role(tmp_path: Path) -> None:
+    from osiris_bench.gates.postflight import _check_repetition_stability
+
+    role_spec = {"slas": {"min_decode_tps": 10.0, "max_tps_cv_pct": 25.0}}
+    single_rep = [
+        {"phase": "warm", "probe_id": "p1", "decode_tps": 10.0, "metadata": {}},
+        {"phase": "warm", "probe_id": "p2", "decode_tps": 50.0, "metadata": {}},
+    ]
+    chk1 = _check_repetition_stability(role_spec, single_rep)
+    assert chk1["tps_cv_pct"] is None
+    assert chk1["cross_probe_tps_cv_pct"] is not None and chk1["cross_probe_tps_cv_pct"] > 50.0
+
+    multi_rep = [
+        {"phase": "warm", "probe_id": "p1", "decode_tps": 20.0, "metadata": {}},
+        {"phase": "warm", "probe_id": "p1", "decode_tps": 20.0, "metadata": {}},
+        {"phase": "warm", "probe_id": "p2", "decode_tps": 60.0, "metadata": {}},
+        {"phase": "warm", "probe_id": "p2", "decode_tps": 60.0, "metadata": {}},
+    ]
+    chk2 = _check_repetition_stability(role_spec, multi_rep)
+    assert chk2["tps_cv_pct"] == 0.0
+    assert chk2["cross_probe_tps_cv_pct"] is not None and chk2["cross_probe_tps_cv_pct"] > 40.0
+
+    runs_dir = tmp_path / "runs"
+    db_path = tmp_path / "osiris.sqlite3"
+    pipe = OsirisPipeline(runs_dir=runs_dir, index_db_path=db_path)
+    pipe.run(
+        model_id="remote-small",
+        runtime_id="openai_compat",
+        role_id="router_triage",
+        mode="remote",
+        probe_pack_ids=["core_json_v1"],
+        hardware={"hardware_signature": "cpu-test", "primary_vram_gib": 0.0},
+        adapter=FakeRuntimeAdapter(props=None),
+        run_id="run-obs-2probes",
+    )
+    pipe.run(
+        model_id="remote-full",
+        runtime_id="openai_compat",
+        role_id="router_triage",
+        mode="remote",
+        hardware={"hardware_signature": "cpu-test", "primary_vram_gib": 0.0},
+        adapter=FakeRuntimeAdapter(props=None),
+        run_id="run-obs-3probes",
+    )
+    store = IndexStore(db_path)
+    strict = store.match_role("router_triage")
+    assert strict["status"] == "NO_VERIFIED_MATCH"
+    obs = store.match_role("router_triage", include_observed=True)
+    assert obs["status"] == "MATCHED_OBSERVED"
+    assert obs["best"]["run_id"] == "run-obs-3probes"
+    assert obs["best"]["probe_count"] == 3
+    assert obs["best"]["promotion_eligible"] is False
+    assert obs["best"]["tps_cv_pct"] is None
+
+    html = render_explorer_html(index_db_path=db_path, output_path=tmp_path / "report.html").read_text(encoding="utf-8")
+    assert "Verdict Semantics" in html
+    assert "Roles &amp; Built-in Probe Packs Reference" in html
+    assert "remote-full" in html

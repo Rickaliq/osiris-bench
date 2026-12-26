@@ -4,6 +4,19 @@ All notable changes to `osiris-bench` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-25
+
+### Fixed
+- **Repeat CV% vs cross-probe spread (`src/osiris_bench/gates/postflight.py`, `src/osiris_bench/store/index.py`):** `tps_cv_pct` now reports the maximum *per-probe* CV% across repeated runs (`null` when `repetitions=1`), instead of mixing heterogeneous prompts together. Cross-probe variation is now exposed separately as `cross_probe_tps_cv_pct`. Rebuilding `osiris.sqlite3` cleans up legacy single-repetition receipts automatically without mutating immutable receipt JSON.
+- **README accuracy (`README.md`):** Corrected stale grader labels for `core_json_v1` (`json_schema`) and `code_exec_v1` (`pytest_exec`), added probe counts/descriptions, and documented scoring, timing basis, and ranking semantics.
+
+### Changed
+- **Richer registry introspection (`src/osiris_bench/packs/registry.py`, `src/osiris_bench/cli.py`):** `list_probe_packs()` now includes actual `graders` and per-probe metadata (`probe_id`, `description`, `grader`, `covers_capabilities`). `osiris list-registry` now includes `role_details` (labels, descriptions, SLAs, required capabilities, and assigned packs).
+- **Additive SQLite index & coverage-aware role matching (`src/osiris_bench/store/index.py`, `src/osiris_bench/cli.py`):** Added safe `ALTER TABLE` migrations for `pack_ids_json`, `probe_count` (unique measured probes), `recovered_accuracy`, `tps_basis`, `tps_sla_enforced`, `cost_usd`, `total_ms`, `prompt_tokens`, `completion_tokens`, and `warnings_json`. Updated `match_role()` to break accuracy ties by `probe_count` before `avg_decode_tps` and added opt-in `--include-observed` (keeps default strictly `VERIFIED` & promotion-eligible).
+- **Upgraded HTML explorer (`src/osiris_bench/explorer/builder.py`, `src/osiris_bench/explorer/templates/explorer.html`):** Added verdict legend, collapsible Roles & Probe Packs reference cards, expandable per-run probe pass/fail drawers, `tps_basis` marker shapes (circle/diamond/square) with deterministic jitter for stacked ties, advisory TPS warnings, repeat CV%, token counts, and cost columns.
+- **Postflight transparency (`src/osiris_bench/gates/postflight.py`):** Added `recovery_attempted` boolean in `first_pass_grading` so readers can tell when `recovered_accuracy` reflects first-pass results with no retry pass.
+- **Version bump:** `0.2.3` → `0.2.4` in `pyproject.toml` and `src/osiris_bench/constants.py`.
+
 ## [0.2.3] - 2026-12-25
 
 ### Fixed

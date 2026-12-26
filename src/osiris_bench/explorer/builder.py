@@ -7,10 +7,18 @@ from pathlib import Path
 from typing import Any
 
 from osiris_bench.constants import utc_now
+from osiris_bench.packs.registry import list_probe_packs, load_roles
 from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore
 
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "explorer.html"
 DEFAULT_HTML_OUT = Path("osiris-report.html")
+
+VERDICT_LEGEND: dict[str, str] = {
+    "VERIFIED": "Telemetry, grading, repetition stability, and applied-config conformance all passed. Promotion-eligible.",
+    "OBSERVED_UNVERIFIED_RUNTIME": "Explicit --mode remote run against an opaque API or CLI harness. Recorded honestly without claiming local flag conformance.",
+    "APPLIED_UNVERIFIED": "Probes passed, but runtime metadata could not independently verify requested server settings. Not promotion-eligible.",
+    "FAILED": "Telemetry invalid, grading below SLA, config mismatch, repetition instability, or teardown settle failed.",
+}
 
 
 def build_explorer_payload(index_store: IndexStore) -> dict[str, Any]:
@@ -26,6 +34,23 @@ def build_explorer_payload(index_store: IndexStore) -> dict[str, Any]:
     }
     compact_runs: list[dict[str, Any]] = []
     for r in runs:
+        warm_samples = [s for s in r.get("samples") or [] if s.get("phase") != "warmup"]
+        probe_results = [
+            {
+                "pack_id": s.get("pack_id"),
+                "probe_id": s.get("probe_id"),
+                "repeat_index": s.get("repeat_index", 1),
+                "first_pass_ok": (s.get("scorer_receipt") or {}).get("first_pass_ok"),
+                "detail": (s.get("scorer_receipt") or {}).get("detail"),
+                "prompt_tokens": (s.get("normalized_result") or {}).get("prompt_tokens"),
+                "completion_tokens": (s.get("normalized_result") or {}).get("completion_tokens"),
+                "decode_tps": (s.get("normalized_result") or {}).get("decode_tps"),
+                "total_ms": (s.get("normalized_result") or {}).get("total_ms"),
+                "cost_usd": (s.get("normalized_result") or {}).get("cost_usd"),
+                "tps_basis": (s.get("metadata") or {}).get("tps_basis"),
+            }
+            for s in warm_samples
+        ]
         item = {
             "run_id": r["run_id"],
             "recorded_at": r["recorded_at"],
@@ -39,17 +64,46 @@ def build_explorer_payload(index_store: IndexStore) -> dict[str, Any]:
             "verdict": r["verdict"],
             "promotion_eligible": r["promotion_eligible"],
             "first_pass_accuracy": r["first_pass_accuracy"],
+            "recovered_accuracy": r.get("recovered_accuracy"),
             "avg_decode_tps": r["avg_decode_tps"],
             "tps_cv_pct": r["tps_cv_pct"],
-            "sample_count": len([s for s in r.get("samples") or [] if s.get("phase") != "warmup"]),
+            "cross_probe_tps_cv_pct": r.get("cross_probe_tps_cv_pct"),
+            "tps_basis": r.get("tps_basis"),
+            "tps_sla_enforced": r.get("tps_sla_enforced"),
+            "pack_ids": r.get("pack_ids") or [],
+            "probe_count": r.get("probe_count") or len({(p["pack_id"], p["probe_id"]) for p in probe_results if p["probe_id"]}),
+            "sample_count": len(warm_samples),
+            "cost_usd": r.get("cost_usd"),
+            "total_ms": r.get("total_ms"),
+            "prompt_tokens": r.get("prompt_tokens"),
+            "completion_tokens": r.get("completion_tokens"),
+            "warnings": r.get("warnings") or [],
+            "probe_results": probe_results,
         }
         compact_runs.append(item)
         hw_groups.setdefault(r["hardware_signature"], []).append(item)
+
+    roles_meta = {
+        rid: {
+            "label": str(raw.get("label") or rid),
+            "description": str(raw.get("description") or ""),
+            "probe_packs": list(raw.get("probe_packs") or []),
+            "slas": dict(raw.get("slas") or {}),
+        }
+        for rid, raw in sorted(load_roles().items())
+    }
+    pack_meta = [
+        {k: v for k, v in p.items() if k != "path"}
+        for p in list_probe_packs()
+    ]
 
     return {
         "schema_version": "osiris-explorer/v1",
         "generated_at": utc_now(),
         "summary": summary,
+        "verdict_legend": VERDICT_LEGEND,
+        "roles_meta": roles_meta,
+        "pack_meta": pack_meta,
         "hardware_signatures": sorted(hw_groups.keys()),
         "roles": sorted({r["role_id"] for r in compact_runs}),
         "runs": compact_runs,

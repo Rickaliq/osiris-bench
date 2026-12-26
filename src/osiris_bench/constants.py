@@ -8,7 +8,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-__version__ = "0.2.3"
+__version__ = "0.2.4"
 
 SCHEMA_PREFLIGHT = "osiris-preflight-dossier/v1"
 SCHEMA_POSTFLIGHT = "osiris-postflight-verdict/v1"

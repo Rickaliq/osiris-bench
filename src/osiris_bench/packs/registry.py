@@ -112,13 +112,25 @@ def list_probe_packs() -> list[dict[str, Any]]:
         except Exception:
             continue
         if isinstance(obj, dict) and obj.get("pack_id"):
+            raw_probes = [p for p in (obj.get("probes") or []) if isinstance(p, dict)]
+            graders = sorted({str(p.get("grader")) for p in raw_probes if p.get("grader")})
             out.append(
                 {
                     "pack_id": obj["pack_id"],
                     "version": obj.get("version", "1.0.0"),
                     "modality": obj.get("modality", "text"),
                     "covers_capabilities": list(obj.get("covers_capabilities") or []),
-                    "probe_count": len(obj.get("probes") or []),
+                    "graders": graders,
+                    "probe_count": len(raw_probes),
+                    "probes": [
+                        {
+                            "probe_id": str(p.get("probe_id") or ""),
+                            "description": str(p.get("description") or ""),
+                            "grader": str(p.get("grader") or ""),
+                            "covers_capabilities": list(p.get("covers_capabilities") or []),
+                        }
+                        for p in raw_probes
+                    ],
                     "path": str(path),
                 }
             )
