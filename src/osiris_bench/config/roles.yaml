@@ -102,3 +102,20 @@ roles:
       repetitions: 1
       max_tps_cv_pct: 25.0
     probe_packs: [long_context_8k_v2, long_context_32k_v2, structured_output_v2]
+
+  mcp_agent:
+    id: mcp_agent
+    label: "MCP Tool-Calling Agent"
+    description: "Large-surface MCP tool selection, nested strict JSON schemas, cursor chaining, error recovery, parallel fan-out, and safety abstention."
+    modality: text
+    required_capabilities: [tool_calling, constraint_adherence, refusal_calibration]
+    min_vram_gib: 6.0
+    slas:
+      min_ctx: 16384
+      min_decode_tps: 10.0
+      concurrency: 1
+      first_pass_accuracy_min: 1.0
+      warmups: 0
+      repetitions: 1
+      max_tps_cv_pct: 25.0
+    probe_packs: [tool_use_v2, mcp_tool_calling_v1]
