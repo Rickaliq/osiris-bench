@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from osiris_bench.constants import utc_now
+from osiris_bench.scoring.calibration import compute_pack_set_hash, wilson_ci_95
 
 DEFAULT_INDEX_DB = Path("osiris.sqlite3")
 
@@ -50,11 +51,15 @@ class IndexStore:
                     tps_basis TEXT,
                     tps_sla_enforced INTEGER,
                     pack_ids_json TEXT NOT NULL DEFAULT '[]',
+                    pack_set_hash TEXT,
                     probe_count INTEGER NOT NULL DEFAULT 0,
                     cost_usd REAL,
                     total_ms REAL,
                     prompt_tokens INTEGER,
                     completion_tokens INTEGER,
+                    thinking_tokens INTEGER,
+                    schema_enforcement_mode TEXT,
+                    used_output_schema_count INTEGER,
                     warnings_json TEXT NOT NULL DEFAULT '[]',
                     dossier_sha256 TEXT NOT NULL,
                     samples_json TEXT NOT NULL DEFAULT '[]'
@@ -72,11 +77,15 @@ class IndexStore:
                 "tps_basis": "TEXT",
                 "tps_sla_enforced": "INTEGER",
                 "pack_ids_json": "TEXT NOT NULL DEFAULT '[]'",
+                "pack_set_hash": "TEXT",
                 "probe_count": "INTEGER NOT NULL DEFAULT 0",
                 "cost_usd": "REAL",
                 "total_ms": "REAL",
                 "prompt_tokens": "INTEGER",
                 "completion_tokens": "INTEGER",
+                "thinking_tokens": "INTEGER",
+                "schema_enforcement_mode": "TEXT",
+                "used_output_schema_count": "INTEGER",
                 "warnings_json": "TEXT NOT NULL DEFAULT '[]'",
             }
             for col, col_type in migrations.items():
@@ -95,7 +104,36 @@ class IndexStore:
         samples = campaign.get("samples") or []
         warm_samples = [s for s in samples if s.get("phase") != "warmup"]
         pack_ids = list(campaign.get("probe_pack_ids") or sorted({str(s.get("pack_id")) for s in warm_samples if s.get("pack_id")}))
-        unique_probes = {(str(s.get("pack_id") or ""), str(s.get("probe_id") or "")) for s in warm_samples if s.get("probe_id")}
+        unique_probe_keys = sorted(
+            {
+                f"{s.get('pack_id') or ''}/{s.get('probe_id') or ''}"
+                for s in warm_samples
+                if s.get("probe_id")
+            }
+        )
+        pack_set_hash = compute_pack_set_hash(unique_probe_keys) if unique_probe_keys else None
+
+        think_vals: list[int] = []
+        schema_modes: set[str] = set()
+        used_schema_count = 0
+        saw_schema_flag = False
+        for s in warm_samples:
+            md = s.get("metadata") or {}
+            for tk in ("thinking_tokens", "reasoning_output_tokens", "reasoning_tokens"):
+                tv = md.get(tk)
+                if isinstance(tv, (int, float)):
+                    think_vals.append(int(tv))
+                    break
+            sm = md.get("schema_enforcement_mode")
+            if sm:
+                schema_modes.add(str(sm))
+            if isinstance(md.get("used_output_schema"), bool):
+                saw_schema_flag = True
+                if md["used_output_schema"]:
+                    used_schema_count += 1
+        thinking_tokens = sum(think_vals) if think_vals else None
+        schema_enforcement_mode = ",".join(sorted(schema_modes)) if schema_modes else None
+        used_output_schema_count = used_schema_count if saw_schema_flag else None
 
         def _sum_opt(key: str, *, as_int: bool = False) -> float | int | None:
             vals = [
@@ -158,11 +196,15 @@ class IndexStore:
             "tps_basis": tps_basis,
             "tps_sla_enforced": tps_sla_enforced,
             "pack_ids_json": json.dumps(pack_ids),
-            "probe_count": len(unique_probes),
+            "pack_set_hash": pack_set_hash,
+            "probe_count": len(unique_probe_keys),
             "cost_usd": _sum_opt("cost_usd"),
             "total_ms": _sum_opt("total_ms"),
             "prompt_tokens": _sum_opt("prompt_tokens", as_int=True),
             "completion_tokens": _sum_opt("completion_tokens", as_int=True),
+            "thinking_tokens": thinking_tokens,
+            "schema_enforcement_mode": schema_enforcement_mode,
+            "used_output_schema_count": used_output_schema_count,
             "warnings_json": json.dumps(list(stab.get("warnings") or [])),
             "dossier_sha256": str(dossier.get("dossier_sha256") or ""),
             "samples_json": json.dumps(samples),
@@ -175,15 +217,17 @@ class IndexStore:
                     role_id, mode, settings_hash, settings_json, verdict, promotion_eligible,
                     first_pass_accuracy, recovered_accuracy, avg_decode_tps, tps_cv_pct,
                     cross_probe_tps_cv_pct, tps_basis, tps_sla_enforced, pack_ids_json,
-                    probe_count, cost_usd, total_ms, prompt_tokens, completion_tokens,
-                    warnings_json, dossier_sha256, samples_json
+                    pack_set_hash, probe_count, cost_usd, total_ms, prompt_tokens,
+                    completion_tokens, thinking_tokens, schema_enforcement_mode,
+                    used_output_schema_count, warnings_json, dossier_sha256, samples_json
                 ) VALUES (
                     :run_id, :run_dir, :recorded_at, :model_id, :runtime_id, :hardware_signature,
                     :role_id, :mode, :settings_hash, :settings_json, :verdict, :promotion_eligible,
                     :first_pass_accuracy, :recovered_accuracy, :avg_decode_tps, :tps_cv_pct,
                     :cross_probe_tps_cv_pct, :tps_basis, :tps_sla_enforced, :pack_ids_json,
-                    :probe_count, :cost_usd, :total_ms, :prompt_tokens, :completion_tokens,
-                    :warnings_json, :dossier_sha256, :samples_json
+                    :pack_set_hash, :probe_count, :cost_usd, :total_ms, :prompt_tokens,
+                    :completion_tokens, :thinking_tokens, :schema_enforcement_mode,
+                    :used_output_schema_count, :warnings_json, :dossier_sha256, :samples_json
                 )
                 ON CONFLICT(run_id) DO UPDATE SET
                     run_dir=excluded.run_dir,
@@ -202,11 +246,15 @@ class IndexStore:
                     tps_basis=excluded.tps_basis,
                     tps_sla_enforced=excluded.tps_sla_enforced,
                     pack_ids_json=excluded.pack_ids_json,
+                    pack_set_hash=excluded.pack_set_hash,
                     probe_count=excluded.probe_count,
                     cost_usd=excluded.cost_usd,
                     total_ms=excluded.total_ms,
                     prompt_tokens=excluded.prompt_tokens,
                     completion_tokens=excluded.completion_tokens,
+                    thinking_tokens=excluded.thinking_tokens,
+                    schema_enforcement_mode=excluded.schema_enforcement_mode,
+                    used_output_schema_count=excluded.used_output_schema_count,
                     warnings_json=excluded.warnings_json,
                     dossier_sha256=excluded.dossier_sha256,
                     samples_json=excluded.samples_json
@@ -365,3 +413,60 @@ class IndexStore:
                 "tps_basis values (reported vs duration_api_ms vs wall_clock_ms) are not apples-to-apples."
             )
         return result
+
+    def compare_runs(self, *, pack_set_hash: str | None = None, include_failed: bool = True) -> dict[str, Any]:
+        """Group indexed runs strictly by matching pack_set_hash with 95% Wilson CIs."""
+        runs = self.list_runs()
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for r in runs:
+            if not include_failed and r["verdict"] == "FAILED":
+                continue
+            psh = r.get("pack_set_hash") or "unknown"
+            if pack_set_hash and psh != pack_set_hash:
+                continue
+            warm = [s for s in r.get("samples") or [] if s.get("phase") != "warmup"]
+            passed = sum(1 for s in warm if (s.get("scorer_receipt") or {}).get("first_pass_ok") is True)
+            total = len(warm)
+            ci = wilson_ci_95(passed, total)
+            entry = {
+                "run_id": r["run_id"],
+                "model_id": r["model_id"],
+                "runtime_id": r["runtime_id"],
+                "hardware_signature": r["hardware_signature"],
+                "verdict": r["verdict"],
+                "pack_ids": r.get("pack_ids") or [],
+                "passed": passed,
+                "measured": total,
+                "probe_count": r.get("probe_count") or 0,
+                "pass_rate": round(passed / total, 4) if total else None,
+                "wilson_ci_95": list(ci) if ci else None,
+                "total_ms": r.get("total_ms"),
+                "avg_decode_tps": r.get("avg_decode_tps"),
+                "tps_basis": r.get("tps_basis"),
+                "thinking_tokens": r.get("thinking_tokens"),
+                "completion_tokens": r.get("completion_tokens"),
+                "cost_usd": r.get("cost_usd"),
+                "schema_enforcement_mode": r.get("schema_enforcement_mode"),
+                "used_output_schema_count": r.get("used_output_schema_count"),
+            }
+            groups.setdefault(psh, []).append(entry)
+
+        for entries in groups.values():
+            entries.sort(
+                key=lambda e: (
+                    -(e["pass_rate"] if e["pass_rate"] is not None else -1.0),
+                    (e["total_ms"] if e["total_ms"] is not None else float("inf")),
+                )
+            )
+        return {
+            "group_count": len(groups),
+            "groups": [
+                {
+                    "pack_set_hash": psh,
+                    "pack_ids": entries[0]["pack_ids"] if entries else [],
+                    "probe_count": entries[0]["probe_count"] if entries else 0,
+                    "runs": entries,
+                }
+                for psh, entries in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+            ],
+        }

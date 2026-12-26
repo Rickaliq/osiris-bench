@@ -1,0 +1,298 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "structured_output_v2",
+  "version": "2.0.0",
+  "title": "Native Structured Output (response_format)",
+  "description": "Explicit input.response_format probes testing nested objects/arrays, enums, nullable unions, and additionalProperties: false.",
+  "capability_axis": "structured_output",
+  "target_tier": "T1",
+  "failure_mode": "Separates native constrained-decoding schema adherence from prompt-only JSON formatting.",
+  "est_prompt_tokens": 260,
+  "tags": [
+    "v2",
+    "structured-output",
+    "response-format",
+    "nested-schema"
+  ],
+  "modality": "text",
+  "covers_capabilities": [
+    "json_schema_strict",
+    "constraint_adherence"
+  ],
+  "probes": [
+    {
+      "probe_id": "native_schema_nested_release_plan",
+      "description": "Emit a strictly typed nested release plan via explicit input.response_format.",
+      "covers_capabilities": [
+        "json_schema_strict",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Extract the release plan matching the provided JSON schema."
+          },
+          {
+            "role": "user",
+            "content": "Release v3.4.0 is marked high risk with rollback target v3.3.2. Deploy api (4 replicas, canary enabled) and worker (2 replicas, canary disabled)."
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "release_plan",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "release": {
+                  "type": "string"
+                },
+                "risk": {
+                  "type": "string",
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                },
+                "rollback_version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "services": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "replicas": {
+                        "type": "integer"
+                      },
+                      "canary": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "replicas",
+                      "canary"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "release",
+                "risk",
+                "rollback_version",
+                "services"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        },
+        "max_tokens": 200,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "release": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            "rollback_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "services": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "replicas": {
+                    "type": "integer"
+                  },
+                  "canary": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "replicas",
+                  "canary"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "release",
+            "risk",
+            "rollback_version",
+            "services"
+          ],
+          "additionalProperties": false
+        },
+        "equals": {
+          "release": "v3.4.0",
+          "risk": "high",
+          "rollback_version": "v3.3.2"
+        }
+      },
+      "rubric_sha256": "7929590b97feda9c5ed31041a435660437f0dbd6269d21a4a5ae7bd6a9abda9a"
+    },
+    {
+      "probe_id": "native_schema_strict_error_envelope",
+      "description": "Emit a strictly typed error envelope with nested location and nullable retry_after_s via input.response_format.",
+      "covers_capabilities": [
+        "json_schema_strict",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Classify the error log strictly according to the provided JSON schema."
+          },
+          {
+            "role": "user",
+            "content": "Log: client.py line 88 raised AuthError (invalid token). Not retryable; no retry delay specified."
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "error_envelope",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "rate_limited",
+                    "auth_failed",
+                    "timeout"
+                  ]
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "retry_after_s": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "location": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "line"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "retryable",
+                "retry_after_s",
+                "location"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        },
+        "max_tokens": 160,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "rate_limited",
+                "auth_failed",
+                "timeout"
+              ]
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "retry_after_s": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "location": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "file",
+                "line"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "code",
+            "retryable",
+            "retry_after_s",
+            "location"
+          ],
+          "additionalProperties": false
+        },
+        "equals": {
+          "code": "auth_failed",
+          "retryable": false,
+          "retry_after_s": null,
+          "location": {
+            "file": "client.py",
+            "line": 88
+          }
+        }
+      },
+      "rubric_sha256": "64c09f63214c6d680d7c25437235ba71564795c7b30f4812794314e79883d79a"
+    }
+  ]
+}

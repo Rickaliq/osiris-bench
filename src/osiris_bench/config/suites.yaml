@@ -1,0 +1,82 @@
+version: 1
+
+tiers:
+  T0:
+    label: "Baseline / Smoke"
+    description: "Frozen v1 sanity packs (fast check; expected to saturate on frontier models)."
+  T1:
+    label: "Core Local Differentiator"
+    description: "Structured decoding and moderate-length retrieval separating small/quantized local models."
+  T2:
+    label: "Hard / Mid-to-Strong Local"
+    description: "Mutant-checked testing, subtle tool traps, authority conflicts, and 32k semantic haystacks."
+  T3:
+    label: "Frontier / CLI Harness Separator"
+    description: "Multi-constraint optimization, transactional rollback traces, and multi-hunk code verification."
+
+capability_axes:
+  structured_output:
+    label: "Structured Output & Schema Conformance"
+    description: "Native response_format constrained decoding vs prompt-only JSON adherence."
+  tool_use:
+    label: "Tool Dispatch & Safety Abstention"
+    description: "Dependent multi-step calls, strict arg typing, competing-tool traps, and zero-tool abstention."
+  code_verification:
+    label: "Code Fixes, Testing & Diff Review"
+    description: "Multi-bug patches, mutant-killed pytest drafting, and balanced approve/reject diff verification."
+  reasoning_constraints:
+    label: "Constraints, Graphs & State Machines"
+    description: "Weighted DAG scheduling, policy precedence conflicts, and transactional rollback traces."
+  abstention_grounding:
+    label: "Abstention, Ties & Grounding"
+    description: "Equal-timestamp ambiguity, authority over recency, and false-premise correction."
+  long_context_retrieval:
+    label: "Multi-Scale Long-Context Retrieval"
+    description: "2-hop cross-reference extraction with semantic distractors across 8k/32k/64k depths."
+
+suites:
+  smoke:
+    description: "Frozen v1 baseline (6 packs, 10 probes)."
+    packs:
+      - core_json_v1
+      - tool_calling_v1
+      - long_context_v1
+      - abstention_v1
+      - capability_cliff_v1
+      - code_exec_v1
+
+  core:
+    description: "Compact v2 structured output + 8k retrieval + tool/abstention traps."
+    packs:
+      - structured_output_v2
+      - tool_use_v2
+      - abstention_grounding_v2
+      - long_context_8k_v2
+
+  hard:
+    description: "High-signal v2 coding, reasoning, abstention, and tool traps (no 32k haystack)."
+    packs:
+      - reasoning_constraints_v2
+      - code_verification_v2
+      - tool_use_v2
+      - abstention_grounding_v2
+
+  frontier:
+    description: "Full CLI/SOTA separator suite (v2 coding + reasoning + tools + abstention + native schema)."
+    packs:
+      - reasoning_constraints_v2
+      - code_verification_v2
+      - tool_use_v2
+      - abstention_grounding_v2
+      - structured_output_v2
+
+  full_v2:
+    description: "Complete v2 evaluation suite including 8k and 32k semantic long-context packs."
+    packs:
+      - structured_output_v2
+      - tool_use_v2
+      - abstention_grounding_v2
+      - code_verification_v2
+      - reasoning_constraints_v2
+      - long_context_8k_v2
+      - long_context_32k_v2

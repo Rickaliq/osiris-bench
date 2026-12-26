@@ -97,6 +97,8 @@ osiris run \
 
 ## Built-in Public Probe Packs
 
+### `T0` Frozen Baseline (`*_v1`, 10 probes)
+
 | Pack ID | Probes | Capabilities | Graders | What It Tests |
 |---|---:|---|---|---|
 | `core_json_v1` | 2 | `json_schema_strict`, `summarization`, `constraint_adherence` | `json_schema` | Strict JSON task triage and incident root-cause summarization. |
@@ -106,11 +108,38 @@ osiris run \
 | `capability_cliff_v1` | 2 | `dependency_ordering`, `constraint_adherence`, `deliberation`, `diff_verification` | `json_object_exact`, `json_schema` | Lexicographical topological sort and rejecting a buggy division-by-zero diff. |
 | `code_exec_v1` | 2 | `coding_edit`, `pytest_drafting` | `pytest_exec` | Implementing `calc_tps` with edge-case guards and drafting `safe_div` pytest tests. |
 
-All rubrics are pinned with SHA-256 hashes verified before scoring and during `osiris verify`. Run `osiris list-registry` for full role SLAs, probe descriptions, and grader details.
+### `T1`–`T3` Evidence-Driven Suite (`*_v2`, 17 probes)
+
+| Pack ID | Target Tier | Axis | Probes | Graders | What It Tests |
+|---|---|---|---:|---|---|
+| `structured_output_v2` | `T1` | `structured_output` | 2 | `json_schema` | Explicit `input.response_format` nested objects/arrays, enums, nullable unions, `additionalProperties: false`. |
+| `long_context_8k_v2` | `T1` | `long_context_retrieval` | 1 | `json_object_exact` | Seeded 2-hop lookup across ~8k distractor tokens with stale draft override trap. |
+| `tool_use_v2` | `T2` | `tool_use` | 3 | `tool_call_assertion` | Transcript-seeded dependent args, strict JSON types, near-duplicate traps, and zero-tool abstention. |
+| `abstention_grounding_v2` | `T2` | `abstention_grounding` | 3 | `json_object_exact` | Equal-timestamp ambiguity, authority over recency, and false-premise sycophancy guard. |
+| `long_context_32k_v2` | `T2` | `long_context_retrieval` | 1 | `json_object_exact` | Seeded 2-hop lookup across ~32k distractor tokens (`64k` via `tools/generate_long_context_packs.py`). |
+| `code_verification_v2` | `T3` | `code_verification` | 4 | `pytest_mutant_exec`, `pytest_exec`, `json_object_exact` | Mutant-killed pytest drafting (3 injected bugs), non-mutating interval merge, and balanced approve/reject diffs. |
+| `reasoning_constraints_v2` | `T3` | `reasoning_constraints` | 3 | `constraint_exec`, `json_object_exact` | Optimal 2-worker weighted DAG scheduling, policy exception precedence, and nested savepoint FSM rollback. |
+
+Run curated suites with `--suite` (`smoke`, `core`, `hard`, `frontier`, `full_v2`) or `--tier` (`T0`–`T3`):
+
+```bash
+# Run the compact frontier suite against a CLI harness
+osiris run --model default --runtime codex_cli --role router_triage --mode remote --suite frontier
+
+# Inspect empirical discrimination & effort signals across all indexed runs
+osiris calibrate --output calibration.json
+
+# Compare runs sharing the exact same pack_set_hash with 95% Wilson CIs
+osiris compare
+```
+
+All rubrics are pinned with SHA-256 hashes verified before scoring and during `osiris verify`. Run `osiris list-registry` for full role SLAs, suites, tiers, probe descriptions, and grader details.
 
 ## How Scoring & Ranking Work
 
 - **Accuracy:** Each role enforces `first_pass_accuracy_min: 1.0` across its measured (non-warmup) probes. `recovered_accuracy` is tracked separately (`recovery_attempted: false` until a repair/retry pass runs).
+- **Empirical Calibration (`osiris calibrate`):** Classifies probes from actual receipts (`discriminating`, `saturated`, `degenerate`, `uncalibrated`) using pass-rate spread across distinct targets plus effort tie-breakers (`thinking_tokens`, `completion_tokens`, `total_ms`), written to an optional sidecar without mutating frozen `rubric_sha256`.
+- **Apples-to-Apples Comparison (`osiris compare`):** Groups runs strictly by matching `pack_set_hash` and reports pass rate `k / n` with **95% Wilson confidence intervals**, alongside orthogonal `total_ms` (wall-clock across CLIs), `decode_tps` (per `tps_basis`), `thinking_tokens`, `cost_usd`, and `schema_enforcement_mode`.
 - **Throughput & Stability:** `tps_basis` distinguishes streaming/server-reported decode speed (`reported`) from `duration_api_ms` and `wall_clock_ms`. For `cli_harness` and `wall_clock_ms` timings (which include startup/TTFT/turn overhead), `avg_decode_tps < min_decode_tps` emits an advisory warning rather than hard-failing `repetition_stability`. `tps_cv_pct` reports per-probe CV% across repetitions (`null` when `repetitions=1`), separate from `cross_probe_tps_cv_pct`.
 - **Hardware Grouping:** Local runtimes group by detected GPU signature. `*_cli` runtimes group under `remote-cli-harness` and hosted `api.openai.com` runs under `remote-openai-api` with empty local-engine defaults (`settings: {}`).
 - **Role Matching:** `osiris match-role --role <id>` returns only `VERIFIED`, promotion-eligible runs by default, sorted by `first_pass_accuracy` → unique `probe_count` → `avg_decode_tps`. Pass `--include-observed` to inspect `OBSERVED_UNVERIFIED_RUNTIME` remote/CLI runs (never marked promotion-eligible).

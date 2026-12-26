@@ -8,7 +8,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-__version__ = "0.2.4"
+__version__ = "0.3.0"
 
 SCHEMA_PREFLIGHT = "osiris-preflight-dossier/v1"
 SCHEMA_POSTFLIGHT = "osiris-postflight-verdict/v1"
@@ -55,6 +55,8 @@ SUPPORTED_GRADERS: frozenset[str] = frozenset(
         "regex_match",
         "numeric_bounds",
         "pytest_exec",
+        "pytest_mutant_exec",
+        "constraint_exec",
         "wer_threshold",
         "cosine_threshold",
     }

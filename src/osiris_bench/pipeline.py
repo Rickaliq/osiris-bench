@@ -117,6 +117,7 @@ class OsirisPipeline:
         hardware: dict[str, Any] | None = None,
         adapter: Any | None = None,
         adapter_options: dict[str, Any] | None = None,
+        enforce_schema: str = "off",
         run_id: str | None = None,
         output_dir: Path | None = None,
     ) -> dict[str, Any]:
@@ -184,7 +185,20 @@ class OsirisPipeline:
         for rep_idx in range(1, max(1, repetitions) + 1):
             for pack in packs:
                 for probe in pack.get("probes") or []:
-                    res = rt.execute_request(dict(probe["input"]))
+                    payload = dict(probe["input"])
+                    had_native_rf = bool(payload.get("response_format"))
+                    schema_obj = (probe.get("rubric") or {}).get("schema")
+                    if had_native_rf:
+                        schema_mode = "native_response_format"
+                    elif enforce_schema == "auto" and isinstance(schema_obj, dict):
+                        payload["response_format"] = {
+                            "type": "json_schema",
+                            "json_schema": {"name": probe["probe_id"], "schema": schema_obj, "strict": True},
+                        }
+                        schema_mode = "injected_response_format"
+                    else:
+                        schema_mode = "prompt_only"
+                    res = rt.execute_request(payload)
                     if res.error:
                         ok, detail = False, f"runtime_error:{res.error}"
                     else:
@@ -194,6 +208,8 @@ class OsirisPipeline:
                             content=res.content,
                             tool_calls=res.tool_calls,
                         )
+                    meta = dict(getattr(res, "metadata", {}) or {})
+                    meta.setdefault("schema_enforcement_mode", schema_mode)
                     probe_results.append(
                         {
                             "phase": "warm",
@@ -213,7 +229,7 @@ class OsirisPipeline:
                             "decode_tps": res.decode_tps,
                             "cost_usd": getattr(res, "cost_usd", None),
                             "api_duration_ms": getattr(res, "api_duration_ms", None),
-                            "metadata": getattr(res, "metadata", {}) or {},
+                            "metadata": meta,
                             "error": res.error,
                         }
                     )

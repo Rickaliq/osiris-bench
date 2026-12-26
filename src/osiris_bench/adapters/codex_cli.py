@@ -66,6 +66,9 @@ def is_strict_codex_schema(schema: dict[str, Any] | None) -> bool:
             branches = node.get(comb)
             if isinstance(branches, list):
                 return bool(branches) and all(_check(b) for b in branches)
+        if isinstance(node_type, list):
+            allowed = {"string", "integer", "number", "boolean", "null"}
+            return bool(node_type) and all(isinstance(t, str) and t in allowed for t in node_type)
         return isinstance(node_type, str)
 
     return schema.get("type") == "object" and _check(schema)

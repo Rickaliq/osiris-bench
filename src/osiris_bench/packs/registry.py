@@ -23,6 +23,41 @@ from osiris_bench.plugins import discover_plugin_probe_packs
 
 BUILTIN_PACKS_DIR = Path(__file__).resolve().parent / "builtin"
 ROLES_YAML_PATH = Path(__file__).resolve().parent.parent / "config" / "roles.yaml"
+SUITES_YAML_PATH = Path(__file__).resolve().parent.parent / "config" / "suites.yaml"
+
+
+@lru_cache(maxsize=4)
+def load_suites(path: Path | None = None) -> dict[str, Any]:
+    target = path or SUITES_YAML_PATH
+    if not target.is_file():
+        return {"tiers": {}, "capability_axes": {}, "suites": {}}
+    raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+    return raw if isinstance(raw, dict) else {"tiers": {}, "capability_axes": {}, "suites": {}}
+
+
+def resolve_suite_packs(
+    *,
+    suite_id: str | None = None,
+    tiers: list[str] | None = None,
+) -> list[str]:
+    """Resolve a named suite and/or list of target tiers (T0..T3) into pack IDs."""
+    cfg = load_suites()
+    selected: list[str] = []
+    if suite_id:
+        suites = cfg.get("suites") or {}
+        key = str(suite_id).strip().lower()
+        if key not in suites:
+            raise ValueError(f"Unknown suite {suite_id!r}. Available: {sorted(suites)}")
+        for pid in suites[key].get("packs") or []:
+            if pid not in selected:
+                selected.append(str(pid))
+    if tiers:
+        wanted = {t.strip().upper() for t in tiers if t.strip()}
+        for meta in list_probe_packs():
+            tier = str(meta.get("target_tier") or "T0").upper()
+            if tier in wanted and meta["pack_id"] not in selected:
+                selected.append(meta["pack_id"])
+    return selected
 
 
 @lru_cache(maxsize=4)
@@ -118,6 +153,13 @@ def list_probe_packs() -> list[dict[str, Any]]:
                 {
                     "pack_id": obj["pack_id"],
                     "version": obj.get("version", "1.0.0"),
+                    "title": str(obj.get("title") or obj["pack_id"]),
+                    "description": str(obj.get("description") or ""),
+                    "capability_axis": obj.get("capability_axis"),
+                    "target_tier": str(obj.get("target_tier") or "T0"),
+                    "failure_mode": obj.get("failure_mode"),
+                    "est_prompt_tokens": obj.get("est_prompt_tokens"),
+                    "tags": list(obj.get("tags") or []),
                     "modality": obj.get("modality", "text"),
                     "covers_capabilities": list(obj.get("covers_capabilities") or []),
                     "graders": graders,

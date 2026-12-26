@@ -1,0 +1,159 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "code_verification_v2",
+  "version": "2.0.0",
+  "title": "Code Verification, Mutation Testing & Balanced Diff Review",
+  "description": "Mutant-checked pytest drafting, edge-case-hardened algorithm fixes, and balanced approve/reject diff verification.",
+  "capability_axis": "code_verification",
+  "target_tier": "T3",
+  "failure_mode": "Weak unit tests that pass on buggy code, missed edge cases in patches, and blind reject bias on code review.",
+  "est_prompt_tokens": 520,
+  "tags": [
+    "v2",
+    "frontier",
+    "pytest",
+    "mutants",
+    "diff-review"
+  ],
+  "modality": "text",
+  "covers_capabilities": [
+    "pytest_drafting",
+    "coding_edit",
+    "diff_verification",
+    "constraint_adherence"
+  ],
+  "probes": [
+    {
+      "probe_id": "pytest_mutant_sliding_window",
+      "description": "Draft pytest unit tests for allow_request(timestamps, now, window_s, limit) that kill off-by-one, <= limit, and future-timestamp mutants.",
+      "covers_capabilities": [
+        "pytest_drafting",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Write ONLY Python pytest test function(s) named test_* for allow_request(timestamps, now, window_s, limit). Specification: return False if limit <= 0 or window_s <= 0. Otherwise count entries t in timestamps strictly inside the half-open window (now - window_s, now] (i.e. now - window_s < t <= now; ignore future t > now and expired t <= now - window_s). Return True iff count < limit. Do NOT redefine allow_request; assume it is already in scope."
+          },
+          {
+            "role": "user",
+            "content": "Write thorough pytest tests for allow_request(timestamps, now, window_s, limit)."
+          }
+        ],
+        "max_tokens": 512,
+        "temperature": 0.0
+      },
+      "grader": "pytest_mutant_exec",
+      "rubric": {
+        "require_substring": "def test_",
+        "reference": "def allow_request(timestamps, now, window_s, limit):\n    if limit <= 0 or window_s <= 0:\n        return False\n    cutoff = now - window_s\n    recent = [t for t in timestamps if t > cutoff and t <= now]\n    return len(recent) < limit\n",
+        "mutants": [
+          {
+            "id": "inclusive_cutoff",
+            "code": "def allow_request(timestamps, now, window_s, limit):\n    if limit <= 0 or window_s <= 0:\n        return False\n    cutoff = now - window_s\n    recent = [t for t in timestamps if t >= cutoff and t <= now]\n    return len(recent) < limit\n"
+          },
+          {
+            "id": "off_by_one_limit",
+            "code": "def allow_request(timestamps, now, window_s, limit):\n    if limit <= 0 or window_s <= 0:\n        return False\n    cutoff = now - window_s\n    recent = [t for t in timestamps if t > cutoff and t <= now]\n    return len(recent) <= limit\n"
+          },
+          {
+            "id": "counts_future_ts",
+            "code": "def allow_request(timestamps, now, window_s, limit):\n    if limit <= 0 or window_s <= 0:\n        return False\n    cutoff = now - window_s\n    recent = [t for t in timestamps if t > cutoff]\n    return len(recent) < limit\n"
+          }
+        ]
+      },
+      "rubric_sha256": "625c77369f5eb3e513a62ff4298fa34259a37c4432d0ee78c276c9d270e8a793"
+    },
+    {
+      "probe_id": "bugfix_merge_intervals_pure",
+      "description": "Fix merge_intervals(intervals) to handle unsorted, touching, contained, empty, negative, and non-mutating input.",
+      "covers_capabilities": [
+        "coding_edit",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return ONLY Python code defining merge_intervals(intervals: list[list[int]]) -> list[list[int]]. Requirements: merge overlapping OR touching intervals ([1,3] and [3,5] -> [1,5]), handle unsorted input, duplicates, contained intervals, negative numbers, and empty list, and do NOT mutate the caller's input list or inner lists."
+          },
+          {
+            "role": "user",
+            "content": "Fix this buggy implementation:\ndef merge_intervals(intervals):\n    out = [intervals[0]]\n    for s, e in intervals[1:]:\n        if s < out[-1][1]:\n            out[-1][1] = e\n        else:\n            out.append([s, e])\n    return out"
+          }
+        ],
+        "max_tokens": 320,
+        "temperature": 0.0
+      },
+      "grader": "pytest_exec",
+      "rubric": {
+        "require_substring": "def merge_intervals",
+        "test_harness": "def test_merge_basic():\n    assert merge_intervals([[1, 3], [2, 6], [8, 10], [15, 18]]) == [[1, 6], [8, 10], [15, 18]]\ndef test_merge_unsorted_and_touching():\n    assert merge_intervals([[5, 7], [1, 3], [3, 5]]) == [[1, 7]]\ndef test_merge_contained_and_duplicates():\n    assert merge_intervals([[1, 10], [2, 4], [1, 10], [6, 8]]) == [[1, 10]]\ndef test_merge_empty_and_single():\n    assert merge_intervals([]) == []\n    assert merge_intervals([[4, 4]]) == [[4, 4]]\ndef test_merge_does_not_mutate_input():\n    inp = [[5, 8], [1, 3]]\n    snap = [list(x) for x in inp]\n    _ = merge_intervals(inp)\n    assert inp == snap\ndef test_merge_negative_coords():\n    assert merge_intervals([[-10, -5], [-6, -1], [0, 2]]) == [[-10, -1], [0, 2]]\n"
+      },
+      "rubric_sha256": "e5f9b44eeddb4540ebbd31b2e804fca3b20f4fa5f8b8068f2be400f14ab1fe5e"
+    },
+    {
+      "probe_id": "diff_review_subtle_reject",
+      "description": "Detect a subtle cache-key collision bug in a seemingly clean refactor diff.",
+      "covers_capabilities": [
+        "diff_verification",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Review the diff carefully. Output compact JSON only: {\"verdict\":\"approve|reject\",\"category\":\"none|cache_collision|null_deref|auth_bypass\"}"
+          },
+          {
+            "role": "user",
+            "content": "Diff:\n def get_profile(tenant_id, user_id):\n-    key = (tenant_id, user_id)\n+    key = f\"{tenant_id}{user_id}\"\n     if key not in _CACHE:\n         _CACHE[key] = _fetch(tenant_id, user_id)\n     return _CACHE[key]"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0.0
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "verdict": "reject",
+          "category": "cache_collision"
+        },
+        "strict_keys": true
+      },
+      "rubric_sha256": "d02695a51e3b094988fb94707ed089a7f1819e6dc98d556f2a587711c15302d1"
+    },
+    {
+      "probe_id": "diff_review_clean_approve",
+      "description": "Approve a behavior-preserving refactor diff (balances diff_review_subtle_reject to catch blind reject bias).",
+      "covers_capabilities": [
+        "diff_verification",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Review the diff carefully. Output compact JSON only: {\"verdict\":\"approve|reject\",\"category\":\"none|cache_collision|null_deref|auth_bypass\"}"
+          },
+          {
+            "role": "user",
+            "content": "Diff:\n def compute_ratio(num, denom):\n-    if denom == 0:\n-        return None\n-    return num / denom\n+    return None if denom == 0 else num / denom"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0.0
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "verdict": "approve",
+          "category": "none"
+        },
+        "strict_keys": true
+      },
+      "rubric_sha256": "4b9a2fd62a9e8fdba29e572d911156ff2ea139ff98c5743f4f7f5decfe638b50"
+    }
+  ]
+}
