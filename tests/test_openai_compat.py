@@ -43,7 +43,20 @@ def test_preflight_warns_when_openai_api_key_missing(monkeypatch: pytest.MonkeyP
         )
     )
     assert dossier["status"] == "PASS"
+    assert dossier["target"]["hardware_signature"] == "remote-openai-api"
     assert any(w["code"] == "missing_api_key_env" for w in dossier["warnings"])
+
+    local_dossier = run_preflight(
+        PreflightRequest(
+            model_id="demo-local",
+            runtime_id="openai_compat",
+            role_id="router_triage",
+            mode="remote",
+            base_url="http://127.0.0.1:8080/v1",
+            hardware={"hardware_signature": "cpu-test", "primary_vram_gib": 0.0},
+        )
+    )
+    assert local_dossier["target"]["hardware_signature"] == "cpu-test"
 
 
 def test_openai_compat_http_round_trip() -> None:

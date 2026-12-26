@@ -221,6 +221,9 @@ class BaseCliAgentAdapter(BaseRuntimeAdapter):
             self._cached_version = None
         return self._cached_version
 
+    def isolation_mode(self) -> str:
+        return "bare" if self.bare else "safe_mode"
+
     def isolation_flags(self) -> list[str]:
         return []
 
@@ -259,7 +262,7 @@ class BaseCliAgentAdapter(BaseRuntimeAdapter):
                 "requested_model": self.model,
                 "effort": self.effort,
                 "max_budget_usd": self.max_budget_usd,
-                "isolation_mode": "bare" if self.bare else "safe_mode",
+                "isolation_mode": self.isolation_mode(),
                 "isolation_flags": self.isolation_flags(),
             }
         }

@@ -32,6 +32,9 @@ class AgyCliAdapter(BaseCliAgentAdapter):
     default_bin = "agy"
     supports_applied_config_probe = False
 
+    def isolation_mode(self) -> str:
+        return "sandbox_no_server"
+
     def isolation_flags(self) -> list[str]:
         return [
             "--disable-slash-commands",

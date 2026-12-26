@@ -4,6 +4,17 @@ All notable changes to `osiris-bench` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-25
+
+### Fixed
+- **Wall-clock / CLI TPS SLA handling (`src/osiris_bench/gates/postflight.py`):** `_check_repetition_stability()` now records `tps_basis` and `tps_sla_enforced` honestly. When `runtime_kind == "cli_harness"` or `tps_basis == "wall_clock_ms"` (where startup, TTFT, and full-turn latency are baked into short outputs), `avg_decode_tps < min_decode_tps` emits an advisory warning instead of hard-failing `repetition_stability`. Local `llama_server` and streaming APIs keep strict `min_decode_tps` enforcement unchanged.
+- **Neutral remote hardware signatures & clean settings (`src/osiris_bench/config/resolver.py`, `src/osiris_bench/gates/preflight.py`, `src/osiris_bench/pipeline.py`):** `*_cli` runtimes now resolve with `hardware_signature: "remote-cli-harness"` and hosted `api.openai.com` runs with `"remote-openai-api"`, omitting inapplicable local `llama.cpp` defaults (`cache_type_k`, `n_gpu_layers`, `flash_attn`, `batch_size`, etc.) so cloud/CLI runs are no longer grouped under the caller's local GPU card in `osiris report`. Local `openai_compat` endpoints retain local hardware signatures and family priors.
+- **Shared CLI `isolation_mode()` metadata (`src/osiris_bench/adapters/cli_agent.py`, `agy_cli.py`, `codex_cli.py`):** Added `isolation_mode()` on `BaseCliAgentAdapter` so `AgyCliAdapter.observe_runtime_config()` accurately reports `"sandbox_no_server"` (matching `parse_output()`), and removed duplicate `observe_runtime_config()` in `CodexCliAdapter`.
+
+### Changed
+- **Tests & version bump:** Added regression coverage in `tests/test_agy_cli.py`, `tests/test_codex_cli.py`, and `tests/test_openai_compat.py`; bumped version `0.2.2` → `0.2.3` in `pyproject.toml` and `src/osiris_bench/constants.py`.
+- **Live 6-pack verification (`codex_cli` / `gpt-6-luna`, `--effort low`):** Scored **10/10 (100%)** across all 6 built-in packs in 33.60s (`140,759` input / `81,792` cached / `326` output tokens, `OBSERVED_UNVERIFIED_RUNTIME`, `osiris verify` `ok: true`, `target_key` grouped under `remote-cli-harness` with `settings: {}`, `repetition_stability` advisory warning recorded cleanly).
+
 ## [0.2.2] - 2026-12-25
 
 ### Added

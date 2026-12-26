@@ -76,6 +76,7 @@ class OsirisPipeline:
             model_id=model_id,
             runtime_id=runtime_id,
             role_id=role_id,
+            base_url=base_url,
             hardware=hw,
             overrides=overrides,
         )

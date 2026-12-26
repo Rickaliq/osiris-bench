@@ -78,6 +78,9 @@ class CodexCliAdapter(BaseCliAgentAdapter):
     default_bin = "codex"
     supports_applied_config_probe = False
 
+    def isolation_mode(self) -> str:
+        return "read_only_ephemeral"
+
     def isolation_flags(self) -> list[str]:
         return [
             "--ephemeral",
@@ -91,11 +94,6 @@ class CodexCliAdapter(BaseCliAgentAdapter):
             "-c",
             'approval_policy="never"',
         ]
-
-    def observe_runtime_config(self) -> dict[str, Any]:
-        obs = super().observe_runtime_config()
-        obs["harness_meta"]["isolation_mode"] = "read_only_ephemeral"
-        return obs
 
     def _format_prompt(self, translated: TranslatedPrompt, *, include_schema_hint: bool) -> str:
         prompt = translated.prompt

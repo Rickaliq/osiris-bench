@@ -306,9 +306,45 @@ def test_codex_cli_pipeline_receipts_and_strict_block(tmp_path: Path) -> None:
     assert res["ok"] is True
     assert res["verdict"]["verdict"] == "OBSERVED_UNVERIFIED_RUNTIME"
     assert res["verdict"]["promotion_eligible"] is False
+    assert "|remote-cli-harness|" in res["verdict"]["target_key"]
+    assert res["resolved_config"]["settings"] == {}
     assert verify_receipt_bundle(tmp_path / "runs" / "run-codex-cli-1")["ok"] is True
 
     campaign = json.loads((tmp_path / "runs" / "run-codex-cli-1" / "campaign.json").read_text(encoding="utf-8"))
     assert campaign["runtime_obs_summary"]["harness_meta"]["runtime_kind"] == "cli_harness"
     assert campaign["runtime_obs_summary"]["harness_meta"]["adapter_id"] == "codex_cli"
     assert campaign["runtime_obs_summary"]["harness_meta"]["isolation_mode"] == "read_only_ephemeral"
+
+
+def test_postflight_wall_clock_tps_advisory_only_for_cli_harnesses() -> None:
+    from osiris_bench.gates.postflight import _check_repetition_stability
+
+    role_spec = {"slas": {"min_decode_tps": 20.0, "max_tps_cv_pct": 25.0}}
+    cli_probes = [
+        {
+            "phase": "warm",
+            "probe_id": "p1",
+            "decode_tps": 11.35,
+            "metadata": {"runtime_kind": "cli_harness", "tps_basis": "wall_clock_ms"},
+        }
+    ]
+    cli_chk = _check_repetition_stability(role_spec, cli_probes)
+    assert cli_chk["status"] == "VERIFIED"
+    assert cli_chk["tps_sla_enforced"] is False
+    assert cli_chk["tps_basis"] == "wall_clock_ms"
+    assert cli_chk["avg_decode_tps"] == 11.35
+    assert cli_chk["errors"] == []
+    assert any("advisory only" in w for w in cli_chk["warnings"])
+
+    local_probes = [
+        {
+            "phase": "warm",
+            "probe_id": "p1",
+            "decode_tps": 11.35,
+            "metadata": {},
+        }
+    ]
+    local_chk = _check_repetition_stability(role_spec, local_probes)
+    assert local_chk["status"] == "FAILED"
+    assert local_chk["tps_sla_enforced"] is True
+    assert any("avg_decode_tps" in e for e in local_chk["errors"])

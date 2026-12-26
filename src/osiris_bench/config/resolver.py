@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from osiris_bench.adapters.openai_compat import is_openai_hosted_url
 from osiris_bench.hardware.memory import estimate_compute_scratch_gib, estimate_kv_gib
 from osiris_bench.hardware.probe import detect_hardware, estimate_vram_fit
 
@@ -181,6 +182,7 @@ class EffectiveConfigResolver:
         model_id: str,
         runtime_id: str = "openai_compat",
         role_id: str = "router_triage",
+        base_url: str = "",
         hardware: dict[str, Any] | None = None,
         overrides: dict[str, Any] | None = None,
         weight_gib: float | None = None,
@@ -188,9 +190,18 @@ class EffectiveConfigResolver:
         quantization: str | None = None,
         architecture: str | None = None,
     ) -> ResolvedConfig:
+        is_cli_runtime = runtime_id.endswith("_cli")
+        is_hosted_openai = runtime_id == "openai_compat" and is_openai_hosted_url(base_url)
         hw = hardware or detect_hardware()
-        hw_sig = str(hw.get("hardware_signature") or "unknown")
-        vram_gib = float(hw.get("primary_vram_gib") or 0.0)
+        if is_cli_runtime:
+            hw_sig = "remote-cli-harness"
+            vram_gib = 0.0
+        elif is_hosted_openai:
+            hw_sig = "remote-openai-api"
+            vram_gib = 0.0
+        else:
+            hw_sig = str(hw.get("hardware_signature") or "unknown")
+            vram_gib = float(hw.get("primary_vram_gib") or 0.0)
 
         fam_id, fam_spec = infer_model_family(model_id, self.priors, architecture=architecture)
         resolved_params = parse_params_b(model_id, params_b)
@@ -206,6 +217,33 @@ class EffectiveConfigResolver:
         def _set(key: str, value: Any, tier: int, source: str, reason: str) -> None:
             settings[key] = value
             provenance[key] = {"value": value, "tier": tier, "source": source, "reason": reason}
+
+        if is_cli_runtime or is_hosted_openai:
+            # Remote CLI harnesses and hosted APIs do not expose local llama.cpp engine flags or GPU envelopes.
+            for k, v in (overrides or {}).items():
+                if v is not None:
+                    _set(k, v, 5, "user_override", "explicit CLI/config override")
+            note = (
+                "remote CLI harness; local GPU envelope not applicable"
+                if is_cli_runtime
+                else "hosted API endpoint; local GPU envelope not applicable"
+            )
+            return ResolvedConfig(
+                model_id=model_id,
+                runtime_id=runtime_id,
+                hardware_signature=hw_sig,
+                role_id=role_id,
+                family_id=fam_id,
+                family_display_name=str(fam_spec.get("display_name") or fam_id),
+                is_moe=is_moe,
+                params_b=resolved_params,
+                quantization=resolved_quant,
+                supports_thinking=supports_thinking,
+                settings=settings,
+                provenance=provenance,
+                advisories=advisories,
+                vram_fit={"fits": True, "note": note},
+            )
 
         # Tier 2: Architecture & Family Priors
         kv_policies = self.priors.get("kv_cache_policy") or {}

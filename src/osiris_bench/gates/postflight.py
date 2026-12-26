@@ -57,11 +57,19 @@ def _check_repetition_stability(
 ) -> dict[str, Any]:
     warmups = [r for r in probe_results if r.get("phase") == "warmup"]
     warm = [r for r in probe_results if r.get("phase", "warm") != "warmup"]
-    tps_vals = [float(r["decode_tps"]) for r in warm if isinstance(r.get("decode_tps"), (int, float)) and float(r["decode_tps"]) > 0]
+    tps_samples = [r for r in warm if isinstance(r.get("decode_tps"), (int, float)) and float(r["decode_tps"]) > 0]
+    tps_vals = [float(r["decode_tps"]) for r in tps_samples]
+    tps_basis_values = sorted({str((r.get("metadata") or {}).get("tps_basis") or "reported") for r in tps_samples})
+    is_cli_harness = any((r.get("metadata") or {}).get("runtime_kind") == "cli_harness" for r in tps_samples)
+    is_wall_clock = "wall_clock_ms" in tps_basis_values
+    # CLI harnesses and wall-clock timings include startup/TTFT/turn overhead rather than streaming decode speed.
+    tps_sla_enforced = not (is_cli_harness or is_wall_clock)
+
     slas = role_spec.get("slas") or {}
     min_tps = float(slas.get("min_decode_tps") or 0.0)
     max_cv_pct = float(slas.get("max_tps_cv_pct") or 25.0)
     errors: list[str] = []
+    warnings: list[str] = []
 
     avg_tps = round(sum(tps_vals) / len(tps_vals), 2) if tps_vals else None
     cv_pct: float | None = None
@@ -70,9 +78,8 @@ def _check_repetition_stability(
         cv_pct = round((math.sqrt(var) / avg_tps) * 100.0, 2)
 
     by_probe: dict[str, list[float]] = {}
-    for r in warm:
-        if isinstance(r.get("decode_tps"), (int, float)) and float(r["decode_tps"]) > 0:
-            by_probe.setdefault(str(r.get("probe_id") or "probe"), []).append(float(r["decode_tps"]))
+    for r in tps_samples:
+        by_probe.setdefault(str(r.get("probe_id") or "probe"), []).append(float(r["decode_tps"]))
     for pid, vals in sorted(by_probe.items()):
         if len(vals) >= 2:
             p_avg = sum(vals) / len(vals)
@@ -83,7 +90,14 @@ def _check_repetition_stability(
                     errors.append(f"Probe '{pid}' decode TPS CV ({p_cv:.2f}%) > max_tps_cv_pct ({max_cv_pct}%)")
 
     if min_tps > 0 and avg_tps is not None and avg_tps < min_tps:
-        errors.append(f"avg_decode_tps ({avg_tps:.2f}) < min_decode_tps ({min_tps:.2f})")
+        if tps_sla_enforced:
+            errors.append(f"avg_decode_tps ({avg_tps:.2f}) < min_decode_tps ({min_tps:.2f})")
+        else:
+            basis_label = ",".join(tps_basis_values) or "non_streaming"
+            warnings.append(
+                f"avg_decode_tps ({avg_tps:.2f}) < min_decode_tps ({min_tps:.2f}); "
+                f"advisory only (tps_basis={basis_label} includes startup/TTFT/turn overhead)"
+            )
 
     return {
         "status": "FAILED" if errors else "VERIFIED",
@@ -91,6 +105,9 @@ def _check_repetition_stability(
         "measured_tps_count": len(tps_vals),
         "avg_decode_tps": avg_tps,
         "tps_cv_pct": cv_pct,
+        "tps_basis": tps_basis_values[0] if len(tps_basis_values) == 1 else (tps_basis_values or None),
+        "tps_sla_enforced": tps_sla_enforced,
+        "warnings": warnings,
         "errors": errors,
     }
 

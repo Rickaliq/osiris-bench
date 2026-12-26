@@ -53,6 +53,7 @@ def test_agy_cli_command_flags_and_envelope_parsing(tmp_path: Path) -> None:
     obs = adapter.observe_runtime_config()
     assert obs["harness_meta"]["cli_version"] == "1.6.3"
     assert obs["harness_meta"]["adapter_id"] == "agy_cli"
+    assert obs["harness_meta"]["isolation_mode"] == "sandbox_no_server"
 
     res = adapter.execute_request(
         {
@@ -172,6 +173,8 @@ def test_agy_cli_pipeline_receipts_and_strict_block(tmp_path: Path) -> None:
     assert res["ok"] is True
     assert res["verdict"]["verdict"] == "OBSERVED_UNVERIFIED_RUNTIME"
     assert res["verdict"]["promotion_eligible"] is False
+    assert "|remote-cli-harness|" in res["verdict"]["target_key"]
+    assert res["resolved_config"]["settings"] == {}
     assert verify_receipt_bundle(tmp_path / "runs" / "run-agy-cli-1")["ok"] is True
 
     campaign = json.loads((tmp_path / "runs" / "run-agy-cli-1" / "campaign.json").read_text(encoding="utf-8"))
