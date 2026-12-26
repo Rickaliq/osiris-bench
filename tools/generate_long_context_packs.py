@@ -82,8 +82,10 @@ def _distractor_line(rng: random.Random, idx: int) -> str:
 def build_pack(size_key: str) -> dict[str, Any]:
     spec = SIZE_SPECS[size_key]
     rng = random.Random(spec["seed"])
-    # Rough estimate: ~45 tokens per distractor log entry.
-    n_lines = max(40, spec["target_tokens"] // 45)
+    # Calibrated from live tokenizer measurements: ~76.3 tokens per distractor log entry.
+    # Leave ~10% headroom for system prompt, wrapper text, and completion tokens inside nominal ctx.
+    prompt_budget = int(spec["target_tokens"] * 0.90)
+    n_lines = max(40, prompt_budget // 76)
     lines = [_distractor_line(rng, i) for i in range(1, n_lines + 1)]
 
     # Insert 3 coordinated records at early (~15%), mid (~50%), and late (~85%) positions:
@@ -152,7 +154,7 @@ def build_pack(size_key: str) -> dict[str, Any]:
                     ),
                 },
             ],
-            "max_tokens": 128,
+            "max_tokens": 1024,
             "temperature": 0.0,
         },
         "grader": "json_object_exact",

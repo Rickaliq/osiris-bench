@@ -9,6 +9,31 @@ from typing import Any
 from osiris_bench.constants import canonical_sha256, utc_now
 
 
+def _load_pack_tiers() -> dict[str, str]:
+    """Load pack_id -> target_tier mapping from the pack registry if available."""
+    try:
+        from osiris_bench.packs.registry import list_probe_packs
+
+        return {
+            str(p["pack_id"]): str(p.get("target_tier") or "unknown")
+            for p in list_probe_packs()
+            if p.get("pack_id")
+        }
+    except Exception:
+        return {}
+
+
+def _median(values: list[int]) -> int | float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[mid]
+    avg = (ordered[mid - 1] + ordered[mid]) / 2.0
+    return int(avg) if avg.is_integer() else round(avg, 1)
+
+
 def wilson_ci_95(successes: int, total: int, z: float = 1.959963984540054) -> tuple[float, float] | None:
     """Compute 95% Wilson score confidence interval for binomial proportion k/n."""
     if total <= 0:
@@ -30,10 +55,13 @@ def compute_pack_set_hash(probe_keys: list[str] | set[str]) -> str:
 
 
 def _extract_thinking_tokens(sample: dict[str, Any]) -> int | None:
+    """Extract non-negative reported thinking token count, preserving explicit 0 vs missing None."""
     md = sample.get("metadata") or {}
     for key in ("thinking_tokens", "reasoning_output_tokens", "reasoning_tokens"):
         val = md.get(key)
-        if isinstance(val, (int, float)):
+        if isinstance(val, bool):
+            continue
+        if isinstance(val, (int, float)) and math.isfinite(val) and val >= 0:
             return int(val)
     return None
 
@@ -46,7 +74,14 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
     - ``saturated``: 100% pass rate across >=2 distinct targets
     - ``degenerate``: 0% pass rate across >=2 distinct targets
     - ``discriminating``: mixed pass/fail across targets (0 < pass_rate < 1)
+
+    Thinking tokens preserve explicit ``0`` vs missing ``None``:
+    - ``median_thinking_tokens`` is computed strictly over reported non-None values.
+    - ``avg_thinking_tokens`` excludes missing (``None``) samples.
+    - ``effort_ratio_vs_median`` uses ``median_thinking_tokens`` when > 0, falling back to
+      ``median_thinking_tokens_positive`` (reported values > 0) when the overall median is 0.
     """
+    pack_tiers = _load_pack_tiers()
     per_probe: dict[str, dict[str, Any]] = defaultdict(
         lambda: {
             "pack_id": "",
@@ -55,6 +90,7 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
             "fail_count": 0,
             "targets": {},
             "thinking_tokens": [],
+            "thinking_tokens_missing": 0,
             "completion_tokens": [],
             "total_ms": [],
             "fail_details": defaultdict(int),
@@ -62,7 +98,6 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
     )
 
     for run in runs:
-        target_label = f"{run.get('model_id') or 'unknown'}@{run.get('runtime_id') or 'unknown'}#{run.get('run_id') or ''}"
         # Collapse repeats of the same model+runtime+settings into one distinct target bucket.
         cfg_bucket = f"{run.get('model_id') or 'unknown'}|{run.get('runtime_id') or 'unknown'}|{run.get('settings_hash') or ''}"
         for s in run.get("samples") or []:
@@ -88,18 +123,47 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
             tt = _extract_thinking_tokens(s)
             if tt is not None:
                 rec["thinking_tokens"].append(tt)
-            if isinstance(nr.get("completion_tokens"), (int, float)):
+            else:
+                rec["thinking_tokens_missing"] += 1
+            if isinstance(nr.get("completion_tokens"), (int, float)) and not isinstance(nr.get("completion_tokens"), bool):
                 rec["completion_tokens"].append(int(nr["completion_tokens"]))
-            if isinstance(nr.get("total_ms"), (int, float)):
+            if isinstance(nr.get("total_ms"), (int, float)) and not isinstance(nr.get("total_ms"), bool):
                 rec["total_ms"].append(float(nr["total_ms"]))
-            _ = target_label
 
-    # Compute global median thinking tokens for relative effort ratio.
+    # Compute medians over reported non-None values and strictly positive values.
     all_think = [t for rec in per_probe.values() for t in rec["thinking_tokens"]]
-    median_think = sorted(all_think)[len(all_think) // 2] if all_think else 0
+    positive_think = [t for t in all_think if t > 0]
+    zero_think_count = sum(1 for t in all_think if t == 0)
+    missing_think_count = sum(rec["thinking_tokens_missing"] for rec in per_probe.values())
+    median_think = _median(all_think)
+    median_think_positive = _median(positive_think)
+    effort_baseline = (
+        median_think
+        if (median_think is not None and median_think > 0)
+        else median_think_positive
+    )
+    effort_baseline_kind = (
+        "all_reported"
+        if (median_think is not None and median_think > 0)
+        else ("positive_only" if median_think_positive is not None else None)
+    )
 
     probes_out: list[dict[str, Any]] = []
     counts_by_status: dict[str, int] = defaultdict(int)
+    tier_acc: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {"total_probes": 0, "status_counts": defaultdict(int), "samples": 0, "pass_count": 0, "fail_count": 0}
+    )
+    pack_acc: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {
+            "target_tier": "unknown",
+            "total_probes": 0,
+            "status_counts": defaultdict(int),
+            "samples": 0,
+            "pass_count": 0,
+            "fail_count": 0,
+        }
+    )
+
     for key, rec in sorted(per_probe.items()):
         total = rec["pass_count"] + rec["fail_count"]
         pass_rate = round(rec["pass_count"] / total, 4) if total else None
@@ -117,6 +181,23 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
             status = "discriminating"
 
         counts_by_status[status] += 1
+        pack_id = rec["pack_id"] or "unknown"
+        tier = pack_tiers.get(rec["pack_id"], "unknown")
+        t_rec = tier_acc[tier]
+        t_rec["total_probes"] += 1
+        t_rec["status_counts"][status] += 1
+        t_rec["samples"] += total
+        t_rec["pass_count"] += rec["pass_count"]
+        t_rec["fail_count"] += rec["fail_count"]
+
+        p_rec = pack_acc[pack_id]
+        p_rec["target_tier"] = tier
+        p_rec["total_probes"] += 1
+        p_rec["status_counts"][status] += 1
+        p_rec["samples"] += total
+        p_rec["pass_count"] += rec["pass_count"]
+        p_rec["fail_count"] += rec["fail_count"]
+
         spread = round(max(target_rates) - min(target_rates), 4) if len(target_rates) >= 2 else None
         avg_think = (
             round(sum(rec["thinking_tokens"]) / len(rec["thinking_tokens"]), 1)
@@ -130,8 +211,8 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
         )
         avg_ms = round(sum(rec["total_ms"]) / len(rec["total_ms"]), 1) if rec["total_ms"] else None
         effort_ratio = (
-            round(avg_think / median_think, 2)
-            if (avg_think is not None and median_think > 0)
+            round(avg_think / effort_baseline, 2)
+            if (avg_think is not None and effort_baseline is not None and effort_baseline > 0)
             else None
         )
         probes_out.append(
@@ -139,6 +220,7 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
                 "key": key,
                 "pack_id": rec["pack_id"],
                 "probe_id": rec["probe_id"],
+                "target_tier": tier,
                 "calibration_status": status,
                 "distinct_targets": distinct_targets,
                 "samples": total,
@@ -148,6 +230,8 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
                 "wilson_ci_95": list(ci) if ci else None,
                 "target_spread": spread,
                 "avg_thinking_tokens": avg_think,
+                "thinking_tokens_reported": len(rec["thinking_tokens"]),
+                "thinking_tokens_missing": rec["thinking_tokens_missing"],
                 "effort_ratio_vs_median": effort_ratio,
                 "avg_completion_tokens": avg_comp,
                 "avg_total_ms": avg_ms,
@@ -159,12 +243,46 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
     status_order = {"discriminating": 0, "degenerate": 1, "saturated": 2, "uncalibrated": 3}
     probes_out.sort(key=lambda p: (status_order.get(p["calibration_status"], 9), p["pass_rate"] if p["pass_rate"] is not None else 2.0, p["key"]))
 
+    tier_summary = {
+        tier: {
+            "total_probes": acc["total_probes"],
+            "status_counts": dict(sorted(acc["status_counts"].items())),
+            "samples": acc["samples"],
+            "pass_count": acc["pass_count"],
+            "fail_count": acc["fail_count"],
+            "pass_rate": round(acc["pass_count"] / acc["samples"], 4) if acc["samples"] else None,
+        }
+        for tier, acc in sorted(tier_acc.items())
+    }
+    pack_summary = {
+        pid: {
+            "target_tier": acc["target_tier"],
+            "total_probes": acc["total_probes"],
+            "status_counts": dict(sorted(acc["status_counts"].items())),
+            "samples": acc["samples"],
+            "pass_count": acc["pass_count"],
+            "fail_count": acc["fail_count"],
+            "pass_rate": round(acc["pass_count"] / acc["samples"], 4) if acc["samples"] else None,
+        }
+        for pid, acc in sorted(pack_acc.items())
+    }
+
     return {
         "schema_version": "osiris-calibration/v1",
         "generated_at": utc_now(),
         "total_runs_scanned": len(runs),
         "total_probes": len(probes_out),
         "status_counts": dict(sorted(counts_by_status.items())),
-        "median_thinking_tokens": median_think if all_think else None,
+        "median_thinking_tokens": median_think,
+        "median_thinking_tokens_positive": median_think_positive,
+        "effort_ratio_baseline": effort_baseline_kind,
+        "thinking_tokens_coverage": {
+            "reported_samples": len(all_think),
+            "missing_samples": missing_think_count,
+            "zero_samples": zero_think_count,
+            "positive_samples": len(positive_think),
+        },
+        "tier_summary": tier_summary,
+        "pack_summary": pack_summary,
         "probes": probes_out,
     }

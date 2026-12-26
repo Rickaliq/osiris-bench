@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -93,3 +94,56 @@ def safe_id(raw: str, prefix: str = "id") -> str:
 def compute_settings_hash(settings: dict[str, Any] | None) -> str:
     """Return short 16-hex deterministic fingerprint for a runtime settings mapping."""
     return canonical_sha256(settings or {})[:16]
+
+
+_SECRET_KEY_RE = re.compile(
+    r"(?:^token$|api[_-]?key|secret|password|passwd|credential|authorization|bearer|private[_-]?key|"
+    r"access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|cookie)",
+    re.I,
+)
+DROP_VALUE = object()
+
+
+def is_secret_key(key: str) -> bool:
+    """Return True when a mapping key looks like a credential or secret name."""
+    return bool(_SECRET_KEY_RE.search(str(key or "")))
+
+
+def sanitize_public_value(
+    value: Any,
+    *,
+    max_depth: int = 4,
+    max_items: int = 64,
+    max_str: int = 512,
+) -> Any:
+    """Return a bounded, JSON-safe, secret-scrubbed copy of ``value`` or ``DROP_VALUE``."""
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return value[:max_str]
+    if max_depth <= 0:
+        return DROP_VALUE
+    if isinstance(value, (list, tuple)):
+        out_list: list[Any] = []
+        for item in value:
+            if len(out_list) >= max_items:
+                break
+            cleaned = sanitize_public_value(item, max_depth=max_depth - 1, max_items=max_items, max_str=max_str)
+            if cleaned is not DROP_VALUE:
+                out_list.append(cleaned)
+        return out_list
+    if isinstance(value, dict):
+        out_dict: dict[str, Any] = {}
+        for k in sorted(value.keys(), key=str):
+            if len(out_dict) >= max_items:
+                break
+            ks = str(k)
+            if len(ks) > 128 or is_secret_key(ks):
+                continue
+            cleaned = sanitize_public_value(value[k], max_depth=max_depth - 1, max_items=max_items, max_str=max_str)
+            if cleaned is not DROP_VALUE:
+                out_dict[ks] = cleaned
+        return out_dict
+    return DROP_VALUE

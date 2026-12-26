@@ -8,15 +8,67 @@ from typing import Any
 
 from osiris_bench.adapters.openai_compat import is_openai_hosted_url
 from osiris_bench.constants import (
+    DROP_VALUE,
     SCHEMA_PREFLIGHT,
     canonical_sha256,
     compute_settings_hash,
+    sanitize_public_value,
     utc_now,
 )
 from osiris_bench.hardware.probe import detect_hardware
 from osiris_bench.packs.registry import load_probe_pack, resolve_role_spec
 
 STRICT_REQUIRED_AXES = ("ctx_size", "cache_type_k", "cache_type_v", "flash_attn", "batch_size", "ubatch_size")
+_RESOLVED_SUMMARY_SCALAR_KEYS = (
+    "family_id",
+    "family_display_name",
+    "is_moe",
+    "params_b",
+    "quantization",
+    "supports_thinking",
+)
+
+
+def sanitize_resolved_config(resolved: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return a compact, secret-free, JSON-safe provenance summary of resolved config."""
+    if not isinstance(resolved, dict) or not resolved:
+        return None
+    summary: dict[str, Any] = {}
+    for key in _RESOLVED_SUMMARY_SCALAR_KEYS:
+        if key in resolved:
+            val = sanitize_public_value(resolved[key], max_depth=2, max_items=32, max_str=256)
+            if val is not DROP_VALUE:
+                summary[key] = val
+    for key in ("provenance", "advisories", "vram_fit"):
+        if key in resolved:
+            val = sanitize_public_value(resolved[key], max_depth=4, max_items=64, max_str=512)
+            if val is not DROP_VALUE:
+                summary[key] = val
+    return summary or None
+
+
+def detect_live_managed_fit(runtime_obs: dict[str, Any] | None) -> bool:
+    """Return True when live non-synthetic runtime metadata shows server-managed --fit offload."""
+    if not isinstance(runtime_obs, dict) or not runtime_obs:
+        return False
+    props = runtime_obs.get("server_props")
+    if not isinstance(props, dict) or not props:
+        return False
+    if str(runtime_obs.get("source") or props.get("source") or "").lower() == "synthetic":
+        return False
+    if props.get("synthetic") is True:
+        return False
+    argv = runtime_obs.get("argv")
+    if isinstance(argv, (list, tuple)):
+        tokens = [str(tok) for tok in argv]
+    else:
+        tokens = str(runtime_obs.get("cli_args") or "").split()
+    for idx, tok in enumerate(tokens):
+        if tok == "--fit" and idx + 1 < len(tokens):
+            return tokens[idx + 1].strip().lower() in {"on", "true", "1", "auto"}
+        if tok.startswith("--fit="):
+            return tok.split("=", 1)[1].strip().lower() in {"on", "true", "1", "auto"}
+    return False
 
 
 @dataclass
@@ -34,6 +86,8 @@ class PreflightRequest:
     warmups: int = 1
     index_store: Any | None = None
     api_key_env: str = "OPENAI_API_KEY"
+    resolved_config: dict[str, Any] | None = None
+    runtime_managed_fit: bool = False
 
 
 def _issue(axis: str, code: str, message: str, *, severity: str = "block") -> dict[str, Any]:
@@ -119,19 +173,34 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
         )
     axes["policy"] = {"status": "PASS" if not any(b["axis"] == "policy" for b in blockers) else "BLOCK"}
 
-    # Axis 4: Hardware fit (skipped with advisory in remote mode)
+    # Axis 4: Hardware fit (skipped with advisory in remote mode; live managed --fit downgrades heuristic block)
     vram_fits = req.vram_fit.get("fits", True)
     if req.mode == "strict" and not vram_fits:
-        blockers.append(
-            _issue(
-                "hardware_fit",
-                "insufficient_vram",
-                f"Estimated VRAM required ({req.vram_fit.get('required_gib')} GiB) exceeds usable ({req.vram_fit.get('usable_vram_gib')} GiB)",
+        if req.runtime_managed_fit:
+            warnings.append(
+                _issue(
+                    "hardware_fit",
+                    "heuristic_vram_bypassed_live_managed_fit",
+                    f"Heuristic VRAM estimate ({req.vram_fit.get('required_gib')} GiB) exceeds usable "
+                    f"({req.vram_fit.get('usable_vram_gib')} GiB), but live non-synthetic server reports --fit managed offload",
+                    severity="warn",
+                )
             )
-        )
+        else:
+            blockers.append(
+                _issue(
+                    "hardware_fit",
+                    "insufficient_vram",
+                    f"Estimated VRAM required ({req.vram_fit.get('required_gib')} GiB) exceeds usable ({req.vram_fit.get('usable_vram_gib')} GiB)",
+                )
+            )
     elif req.mode == "remote" and not vram_fits:
         warnings.append(_issue("hardware_fit", "remote_vram_advisory", "Local VRAM check does not fit; ignored in remote mode", severity="warn"))
-    axes["hardware_fit"] = {"status": "PASS" if not any(b["axis"] == "hardware_fit" for b in blockers) else "BLOCK", "vram_fit": req.vram_fit}
+    axes["hardware_fit"] = {
+        "status": "PASS" if not any(b["axis"] == "hardware_fit" for b in blockers) else "BLOCK",
+        "vram_fit": req.vram_fit,
+        **({"runtime_managed_fit": True} if req.runtime_managed_fit else {}),
+    }
 
     # Axis 5: Role-to-probe coverage & rubric hash integrity
     pack_ids = req.probe_pack_ids or list(role_spec.get("probe_packs") or [])
@@ -191,5 +260,8 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
         "blockers": blockers,
         "warnings": warnings,
     }
+    resolved_summary = sanitize_resolved_config(req.resolved_config)
+    if resolved_summary is not None:
+        core["resolved_config"] = resolved_summary
     core["dossier_sha256"] = canonical_sha256(core)
     return core

@@ -15,7 +15,12 @@ from osiris_bench.packs.registry import (
     validate_probe_pack,
 )
 from osiris_bench.pipeline import OsirisPipeline
-from osiris_bench.scoring.calibration import calibrate_runs, compute_pack_set_hash, wilson_ci_95
+from osiris_bench.scoring.calibration import (
+    _extract_thinking_tokens,
+    calibrate_runs,
+    compute_pack_set_hash,
+    wilson_ci_95,
+)
 from osiris_bench.scoring.graders import grade_probe
 from osiris_bench.store.index import IndexStore
 
@@ -245,3 +250,169 @@ def test_wilson_ci_calibration_and_compare_cli(tmp_path: Path, capsys: object) -
     _ = capsys
     data = json.loads(out_cal.read_text(encoding="utf-8"))
     assert data["schema_version"] == "osiris-calibration/v1"
+
+
+def test_calibration_thinking_tokens_missing_vs_zero_and_summaries() -> None:
+    assert _extract_thinking_tokens({"metadata": {}}) is None
+    assert _extract_thinking_tokens({"metadata": {"thinking_tokens": None}}) is None
+    assert _extract_thinking_tokens({"metadata": {"thinking_tokens": True}}) is None
+    assert _extract_thinking_tokens({"metadata": {"thinking_tokens": -5}}) is None
+    assert _extract_thinking_tokens({"metadata": {"thinking_tokens": 0}}) == 0
+    assert _extract_thinking_tokens({"metadata": {"thinking_tokens": None, "reasoning_output_tokens": 0}}) == 0
+    assert _extract_thinking_tokens({"metadata": {"reasoning_tokens": 42}}) == 42
+
+    # Case 1: mostly explicit zeros + some positive + some missing (None)
+    # median_thinking_tokens is strictly over reported non-None values (0),
+    # while effort_ratio_vs_median falls back to median of positive values (100)
+    # so it isn't stuck at null.
+    runs = [
+        {
+            "run_id": "r-a",
+            "model_id": "m-1",
+            "runtime_id": "rt-1",
+            "settings_hash": "s1",
+            "samples": [
+                {
+                    "phase": "warm",
+                    "pack_id": "reasoning_constraints_v2",
+                    "probe_id": "p_hard",
+                    "scorer_receipt": {"first_pass_ok": False, "detail": "wrong"},
+                    "normalized_result": {"completion_tokens": 50, "total_ms": 100.0},
+                    "metadata": {"reasoning_output_tokens": 0},
+                },
+                {
+                    "phase": "warm",
+                    "pack_id": "core_json_v1",
+                    "probe_id": "p_easy",
+                    "scorer_receipt": {"first_pass_ok": True, "detail": "ok"},
+                    "normalized_result": {"completion_tokens": 20, "total_ms": 50.0},
+                    "metadata": {},
+                },
+                {
+                    "phase": "warm",
+                    "pack_id": "custom_unknown_pack",
+                    "probe_id": "p_zero",
+                    "scorer_receipt": {"first_pass_ok": True, "detail": "ok"},
+                    "normalized_result": {"completion_tokens": 10, "total_ms": 20.0},
+                    "metadata": {"thinking_tokens": 0},
+                },
+            ],
+        },
+        {
+            "run_id": "r-b",
+            "model_id": "m-2",
+            "runtime_id": "rt-2",
+            "settings_hash": "s2",
+            "samples": [
+                {
+                    "phase": "warm",
+                    "pack_id": "reasoning_constraints_v2",
+                    "probe_id": "p_hard",
+                    "scorer_receipt": {"first_pass_ok": True, "detail": "ok"},
+                    "normalized_result": {"completion_tokens": 150, "total_ms": 300.0},
+                    "metadata": {"thinking_tokens": 100},
+                },
+                {
+                    "phase": "warm",
+                    "pack_id": "core_json_v1",
+                    "probe_id": "p_easy",
+                    "scorer_receipt": {"first_pass_ok": True, "detail": "ok"},
+                    "normalized_result": {"completion_tokens": 25, "total_ms": 60.0},
+                    "metadata": {"thinking_tokens": 0},
+                },
+                {
+                    "phase": "warm",
+                    "pack_id": "custom_unknown_pack",
+                    "probe_id": "p_zero",
+                    "scorer_receipt": {"first_pass_ok": True, "detail": "ok"},
+                    "normalized_result": {"completion_tokens": 12, "total_ms": 25.0},
+                    "metadata": {"thinking_tokens": 0},
+                },
+            ],
+        },
+    ]
+    cal = calibrate_runs(runs)
+    assert cal["schema_version"] == "osiris-calibration/v1"
+    assert cal["median_thinking_tokens"] == 0
+    assert cal["median_thinking_tokens_positive"] == 100
+    assert cal["effort_ratio_baseline"] == "positive_only"
+    assert cal["thinking_tokens_coverage"] == {
+        "reported_samples": 5,
+        "missing_samples": 1,
+        "zero_samples": 4,
+        "positive_samples": 1,
+    }
+    by_probe = {p["probe_id"]: p for p in cal["probes"]}
+    assert by_probe["p_hard"]["avg_thinking_tokens"] == 50.0
+    assert by_probe["p_hard"]["effort_ratio_vs_median"] == 0.5
+    assert by_probe["p_hard"]["target_tier"] == "T3"
+    assert by_probe["p_easy"]["avg_thinking_tokens"] == 0.0
+    assert by_probe["p_easy"]["thinking_tokens_reported"] == 1
+    assert by_probe["p_easy"]["thinking_tokens_missing"] == 1
+    assert by_probe["p_easy"]["effort_ratio_vs_median"] == 0.0
+    assert by_probe["p_easy"]["target_tier"] == "T0"
+    assert by_probe["p_zero"]["target_tier"] == "unknown"
+
+    assert cal["tier_summary"]["T3"]["status_counts"] == {"discriminating": 1}
+    assert cal["tier_summary"]["T0"]["status_counts"] == {"saturated": 1}
+    assert cal["tier_summary"]["unknown"]["total_probes"] == 1
+    assert cal["pack_summary"]["reasoning_constraints_v2"]["target_tier"] == "T3"
+    assert cal["pack_summary"]["custom_unknown_pack"]["target_tier"] == "unknown"
+
+    # Case 2: all missing (None) stays None everywhere
+    all_missing = calibrate_runs(
+        [
+            {
+                "run_id": "r-m",
+                "model_id": "m",
+                "runtime_id": "rt",
+                "settings_hash": "s",
+                "samples": [
+                    {
+                        "phase": "warm",
+                        "pack_id": "core_json_v1",
+                        "probe_id": "p",
+                        "scorer_receipt": {"first_pass_ok": True, "detail": "ok"},
+                        "normalized_result": {"completion_tokens": 10, "total_ms": 10.0},
+                        "metadata": {},
+                    }
+                ],
+            }
+        ]
+    )
+    assert all_missing["median_thinking_tokens"] is None
+    assert all_missing["median_thinking_tokens_positive"] is None
+    assert all_missing["effort_ratio_baseline"] is None
+    assert all_missing["probes"][0]["avg_thinking_tokens"] is None
+    assert all_missing["probes"][0]["effort_ratio_vs_median"] is None
+
+
+def test_openai_compat_captures_reasoning_tokens_metadata(monkeypatch) -> None:
+    from osiris_bench.adapters.openai_compat import OpenAICompatAdapter
+
+    adapter = OpenAICompatAdapter(base_url="http://127.0.0.1:9999/v1", model="local-test")
+
+    def fake_post(url, body, *, timeout_s=None):
+        return (
+            {
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": '{"ok": true}', "reasoning_content": "step 1\nstep 2"},
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 30,
+                    "completion_tokens_details": {"reasoning_tokens": 18},
+                },
+                "timings": {"predicted_per_second": 50.0, "prompt_ms": 100.0},
+            },
+            700.0,
+        )
+
+    monkeypatch.setattr(adapter, "_post_json", fake_post)
+    res = adapter.execute_request({"messages": [{"role": "user", "content": "hi"}]})
+    assert res.metadata["thinking_tokens"] == 18
+    assert res.metadata["reasoning_content_chars"] == len("step 1\nstep 2")
+    assert res.decode_tps == 50.0

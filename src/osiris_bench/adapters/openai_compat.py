@@ -135,6 +135,7 @@ class OpenAICompatAdapter(BaseRuntimeAdapter):
         content = ""
         tool_calls: list[dict[str, Any]] = []
         finish_reason: str | None = None
+        reasoning_content = ""
         if choices and isinstance(choices[0], dict):
             first = choices[0]
             finish_reason = first.get("finish_reason")
@@ -142,6 +143,9 @@ class OpenAICompatAdapter(BaseRuntimeAdapter):
             raw_content = msg.get("content")
             if isinstance(raw_content, str):
                 content = raw_content
+            raw_reasoning = msg.get("reasoning_content")
+            if isinstance(raw_reasoning, str):
+                reasoning_content = raw_reasoning
             raw_tool_calls = msg.get("tool_calls")
             if isinstance(raw_tool_calls, list):
                 tool_calls = [tc for tc in raw_tool_calls if isinstance(tc, dict)]
@@ -149,6 +153,12 @@ class OpenAICompatAdapter(BaseRuntimeAdapter):
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         prompt_tokens = int(usage.get("prompt_tokens") or 0)
         completion_tokens = int(usage.get("completion_tokens") or 0)
+        details = usage.get("completion_tokens_details") if isinstance(usage.get("completion_tokens_details"), dict) else {}
+        thinking_tokens: int | None = None
+        for cand in (details.get("reasoning_tokens"), usage.get("reasoning_tokens")):
+            if isinstance(cand, int) and not isinstance(cand, bool) and cand >= 0:
+                thinking_tokens = cand
+                break
 
         timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
         prefill_tps = _as_float(timings.get("prompt_per_second"))
@@ -157,6 +167,12 @@ class OpenAICompatAdapter(BaseRuntimeAdapter):
 
         if decode_tps is None and completion_tokens > 0 and elapsed_ms > 0:
             decode_tps = round(completion_tokens / (elapsed_ms / 1000.0), 2)
+
+        metadata: dict[str, Any] = {}
+        if thinking_tokens is not None:
+            metadata["thinking_tokens"] = thinking_tokens
+        if reasoning_content:
+            metadata["reasoning_content_chars"] = len(reasoning_content)
 
         return InferenceResult(
             content=content,
@@ -169,6 +185,7 @@ class OpenAICompatAdapter(BaseRuntimeAdapter):
             prefill_tps=round(prefill_tps, 2) if prefill_tps is not None else None,
             decode_tps=round(decode_tps, 2) if decode_tps is not None else None,
             raw_usage=dict(usage),
+            metadata=metadata,
         )
 
 

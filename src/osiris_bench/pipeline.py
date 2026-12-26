@@ -8,7 +8,7 @@ from typing import Any
 from osiris_bench.config.resolver import EffectiveConfigResolver
 from osiris_bench.constants import safe_id, utc_stamp
 from osiris_bench.gates.postflight import verify_postflight
-from osiris_bench.gates.preflight import PreflightRequest, run_preflight
+from osiris_bench.gates.preflight import PreflightRequest, detect_live_managed_fit, run_preflight
 from osiris_bench.gates.remediation import propose_remediation
 from osiris_bench.hardware.probe import detect_hardware
 from osiris_bench.packs.registry import load_probe_pack
@@ -56,7 +56,7 @@ class OsirisPipeline:
             kwargs.update({k: v for k, v in adapter_options.items() if v is not None})
         return cls(**kwargs)
 
-    def preflight(
+    def _preflight_with_resolved(
         self,
         *,
         model_id: str,
@@ -70,7 +70,10 @@ class OsirisPipeline:
         repetitions: int = 1,
         hardware: dict[str, Any] | None = None,
         api_key_env: str = "OPENAI_API_KEY",
-    ) -> dict[str, Any]:
+        adapter: Any | None = None,
+        api_key: str | None = None,
+        adapter_options: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         hw = hardware or detect_hardware()
         resolved = self.resolver.resolve(
             model_id=model_id,
@@ -80,6 +83,23 @@ class OsirisPipeline:
             hardware=hw,
             overrides=overrides,
         )
+        resolved_full = resolved.to_dict()
+        runtime_managed_fit = False
+        if mode == "strict" and not resolved.vram_fit.get("fits", True):
+            try:
+                probe_rt = adapter or self._build_adapter(
+                    runtime_id=runtime_id,
+                    base_url=base_url,
+                    model_id=model_id,
+                    api_key=api_key,
+                    api_key_env=api_key_env,
+                    adapter_options=adapter_options,
+                )
+                if getattr(probe_rt, "supports_applied_config_probe", False):
+                    obs = probe_rt.observe_runtime_config() or {}
+                    runtime_managed_fit = detect_live_managed_fit(obs)
+            except Exception:
+                runtime_managed_fit = False
         dossier = run_preflight(
             PreflightRequest(
                 model_id=model_id,
@@ -95,9 +115,46 @@ class OsirisPipeline:
                 repetitions=repetitions,
                 index_store=self.index_store,
                 api_key_env=api_key_env,
+                resolved_config=resolved_full,
+                runtime_managed_fit=runtime_managed_fit,
             )
         )
-        dossier["resolved_config"] = resolved.to_dict()
+        return dossier, resolved_full
+
+    def preflight(
+        self,
+        *,
+        model_id: str,
+        runtime_id: str = "openai_compat",
+        role_id: str = "router_triage",
+        mode: str = "remote",
+        base_url: str = "http://127.0.0.1:8080/v1",
+        overrides: dict[str, Any] | None = None,
+        probe_pack_ids: list[str] | None = None,
+        warmups: int = 1,
+        repetitions: int = 1,
+        hardware: dict[str, Any] | None = None,
+        api_key_env: str = "OPENAI_API_KEY",
+        adapter: Any | None = None,
+        api_key: str | None = None,
+        adapter_options: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        dossier, _ = self._preflight_with_resolved(
+            model_id=model_id,
+            runtime_id=runtime_id,
+            role_id=role_id,
+            mode=mode,
+            base_url=base_url,
+            overrides=overrides,
+            probe_pack_ids=probe_pack_ids,
+            warmups=warmups,
+            repetitions=repetitions,
+            hardware=hardware,
+            api_key_env=api_key_env,
+            adapter=adapter,
+            api_key=api_key,
+            adapter_options=adapter_options,
+        )
         return dossier
 
     def run(
@@ -122,7 +179,7 @@ class OsirisPipeline:
         output_dir: Path | None = None,
     ) -> dict[str, Any]:
         """Run full preflight -> execution -> grading -> postflight -> receipt -> index flow."""
-        dossier = self.preflight(
+        dossier, resolved_meta = self._preflight_with_resolved(
             model_id=model_id,
             runtime_id=runtime_id,
             role_id=role_id,
@@ -134,9 +191,10 @@ class OsirisPipeline:
             repetitions=repetitions,
             hardware=hardware,
             api_key_env=api_key_env,
+            adapter=adapter,
+            api_key=api_key,
+            adapter_options=adapter_options,
         )
-        # Strip transient resolved_config before hashing/persisting so verify matches dossier_sha256.
-        resolved_meta = dossier.pop("resolved_config", {})
         if dossier.get("status") != "PASS":
             return {"ok": False, "stage": "preflight", "dossier": dossier, "resolved_config": resolved_meta}
 

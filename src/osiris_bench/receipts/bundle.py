@@ -7,12 +7,51 @@ from pathlib import Path
 from typing import Any
 
 from osiris_bench.constants import (
+    DROP_VALUE,
     SCHEMA_CAMPAIGN,
     SCHEMA_QUALITY_SAMPLE,
     canonical_sha256,
     safe_id,
+    sanitize_public_value,
     utc_now,
 )
+
+SAFE_RUNTIME_OBS_KEYS = (
+    "source",
+    "config_sha256",
+    "revision",
+    "device",
+    "backend",
+    "engine",
+    "version",
+    "server_version",
+    "build_info",
+    "platform",
+    "driver_version",
+    "quantization",
+    "harness_meta",
+)
+
+
+def summarize_runtime_obs(runtime_obs: dict[str, Any] | None) -> dict[str, Any]:
+    """Build a compact, secret-free runtime_obs summary for campaign receipts."""
+    obs = runtime_obs if isinstance(runtime_obs, dict) else {}
+    summary: dict[str, Any] = {"keys": sorted(obs.keys())}
+    for key in SAFE_RUNTIME_OBS_KEYS:
+        if key not in obs:
+            continue
+        raw_val = obs[key]
+        if raw_val is None:
+            continue
+        if isinstance(raw_val, dict):
+            cleaned = sanitize_public_value(raw_val, max_depth=3, max_items=64, max_str=512)
+            if cleaned is not DROP_VALUE:
+                summary[key] = cleaned
+        elif isinstance(raw_val, (bool, int, float, str)):
+            cleaned = sanitize_public_value(raw_val, max_depth=1, max_items=1, max_str=512)
+            if cleaned is not DROP_VALUE:
+                summary[key] = cleaned
+    return summary
 
 
 def write_receipt_bundle(
@@ -80,10 +119,7 @@ def write_receipt_bundle(
         "mode": dossier.get("mode"),
         "role_id": (dossier.get("role_spec") or {}).get("role_id"),
         "probe_pack_ids": dossier.get("probe_pack_ids") or [],
-        "runtime_obs_summary": {
-            "keys": sorted((runtime_obs or {}).keys()),
-            **({"harness_meta": runtime_obs["harness_meta"]} if isinstance((runtime_obs or {}).get("harness_meta"), dict) else {}),
-        },
+        "runtime_obs_summary": summarize_runtime_obs(runtime_obs),
         "samples": samples,
     }
 

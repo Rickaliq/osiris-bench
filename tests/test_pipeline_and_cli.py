@@ -205,3 +205,159 @@ def test_repeat_cv_vs_cross_probe_cv_and_observed_match_role(tmp_path: Path) -> 
     assert "Verdict Semantics" in html
     assert "Roles &amp; Built-in Probe Packs Reference" in html
     assert "remote-full" in html
+
+
+def test_preflight_dossier_persists_sanitized_resolved_config_and_verifies(tmp_path: Path) -> None:
+    from osiris_bench.gates.preflight import PreflightRequest, run_preflight, sanitize_resolved_config
+    from osiris_bench.receipts.bundle import write_receipt_bundle
+
+    # Secret keys and transient objects must be stripped from persisted resolved_config.
+    sanitized = sanitize_resolved_config(
+        {
+            "family_id": "demo_family",
+            "is_moe": False,
+            "params_b": 8.0,
+            "settings": {"ctx_size": 8192, "api_key": "should-not-appear"},
+            "provenance": {
+                "ctx_size": {"value": 8192, "tier": 2, "source": "family_prior", "reason": "default"},
+                "api_key": {"value": "sk-secret", "tier": 5, "source": "user_override", "reason": "override"},
+                "access_token": {"value": "tok-secret", "tier": 5, "source": "user_override", "reason": "override"},
+                "transient_obj": object(),
+            },
+            "advisories": [{"level": "warning", "code": "test_adv", "message": "ok", "password": "pw"}],
+            "vram_fit": {"fits": True, "required_gib": 6.0},
+        }
+    )
+    assert sanitized is not None
+    assert "settings" not in sanitized
+    assert "api_key" not in sanitized["provenance"]
+    assert "access_token" not in sanitized["provenance"]
+    assert "transient_obj" not in sanitized["provenance"]
+    assert "password" not in sanitized["advisories"][0]
+    assert sanitized["provenance"]["ctx_size"]["source"] == "family_prior"
+
+    # End-to-end pipeline persists resolved_config inside hash-pinned preflight_dossier.json.
+    runs_dir = tmp_path / "runs"
+    pipe = OsirisPipeline(runs_dir=runs_dir, index_db_path=tmp_path / "osiris.sqlite3")
+    res = pipe.run(
+        model_id="demo-8b-Q4_K_M",
+        runtime_id="openai_compat",
+        role_id="router_triage",
+        mode="remote",
+        overrides={"api_key": "sk-never-persist"},
+        hardware={"hardware_signature": "cpu-test", "primary_vram_gib": 0.0},
+        adapter=FakeRuntimeAdapter(props=None),
+        run_id="run-provenance-1",
+    )
+    assert res["ok"] is True
+    dossier_disk = json.loads((runs_dir / "run-provenance-1" / "preflight_dossier.json").read_text(encoding="utf-8"))
+    assert "resolved_config" in dossier_disk
+    assert "provenance" in dossier_disk["resolved_config"]
+    assert "advisories" in dossier_disk["resolved_config"]
+    assert "api_key" not in dossier_disk["resolved_config"]["provenance"]
+    assert "sk-never-persist" not in json.dumps(dossier_disk["resolved_config"])
+    assert verify_receipt_bundle(runs_dir / "run-provenance-1")["ok"] is True
+
+    # Legacy dossier without resolved_config still verifies identically.
+    legacy_dir = runs_dir / "run-legacy-no-resolved"
+    legacy_dossier = run_preflight(
+        PreflightRequest(
+            model_id="legacy-model",
+            runtime_id="openai_compat",
+            role_id="router_triage",
+            mode="remote",
+            hardware={"hardware_signature": "cpu-test", "primary_vram_gib": 0.0},
+        )
+    )
+    assert "resolved_config" not in legacy_dossier
+    write_receipt_bundle(
+        run_dir=legacy_dir,
+        run_id="run-legacy-no-resolved",
+        dossier=legacy_dossier,
+        probe_results=[],
+        postflight_verdict={
+            "schema_version": "osiris-postflight-verdict/v1",
+            "dossier_sha256": legacy_dossier["dossier_sha256"],
+            "verdict": "OBSERVED_UNVERIFIED_RUNTIME",
+            "promotion_eligible": False,
+        },
+        runtime_obs={
+            "source": "http_probe",
+            "config_sha256": "abc123def456",
+            "revision": "rev-1",
+            "device": "cpu",
+            "raw_logs": "x" * 10000,
+            "server_props": {"huge": "blob"},
+            "api_key": "sk-top-secret",
+            "harness_meta": {
+                "runtime_kind": "api",
+                "adapter_id": "openai_compat",
+                "authorization": "Bearer secret",
+                "max_budget_usd": None,
+            },
+        },
+    )
+    assert verify_receipt_bundle(legacy_dir)["ok"] is True
+    campaign = json.loads((legacy_dir / "campaign.json").read_text(encoding="utf-8"))
+    ro = campaign["runtime_obs_summary"]
+    assert ro["source"] == "http_probe"
+    assert ro["config_sha256"] == "abc123def456"
+    assert ro["revision"] == "rev-1"
+    assert ro["device"] == "cpu"
+    assert ro["harness_meta"]["runtime_kind"] == "api"
+    assert ro["harness_meta"]["max_budget_usd"] is None
+    assert "authorization" not in ro["harness_meta"]
+    assert "raw_logs" not in ro
+    assert "server_props" not in ro
+    assert "api_key" not in ro
+    assert "raw_logs" in ro["keys"]
+
+
+def test_verify_receipt_bundle_backward_compat_on_existing_runs() -> None:
+    runs_root = Path(__file__).resolve().parents[1] / "runs"
+    if not runs_root.is_dir():
+        return
+    checked = 0
+    for child in sorted(runs_root.iterdir()):
+        if not child.is_dir() or not (child / "preflight_dossier.json").is_file():
+            continue
+        res = verify_receipt_bundle(child)
+        assert res["ok"] is True, f"Legacy run failed verification: {child.name}: {res.get('errors')}"
+        checked += 1
+    assert checked >= 1
+
+
+def test_detect_live_managed_fit_preflight_rule() -> None:
+    from osiris_bench.gates.preflight import PreflightRequest, detect_live_managed_fit, run_preflight
+
+    assert detect_live_managed_fit({"source": "live", "server_props": {"source": "live"}, "argv": ["srv", "--fit", "on"]}) is True
+    assert detect_live_managed_fit({"source": "live", "server_props": {"source": "live"}, "cli_args": "--fit=auto"}) is True
+    assert detect_live_managed_fit({"source": "synthetic", "server_props": {"source": "synthetic"}, "argv": ["srv", "--fit", "on"]}) is False
+    assert detect_live_managed_fit({"source": "live", "server_props": {"source": "live"}, "argv": ["srv", "--fit", "off"]}) is False
+    assert detect_live_managed_fit({"server_props": {}, "argv": ["srv", "--fit", "on"]}) is False
+
+    base_kwargs = dict(
+        model_id="demo-35b-Q4_K_XL",
+        runtime_id="llama_server",
+        role_id="coding_worker",
+        mode="strict",
+        settings={
+            "ctx_size": 32768,
+            "batch_size": 512,
+            "ubatch_size": 512,
+            "cache_type_k": "q8_0",
+            "cache_type_v": "q8_0",
+            "flash_attn": True,
+            "parallel": 1,
+        },
+        vram_fit={"fits": False, "required_gib": 24.0, "usable_vram_gib": 15.0},
+        hardware={"hardware_signature": "gpu-test", "primary_vram_gib": 16.0},
+    )
+    blocked = run_preflight(PreflightRequest(**base_kwargs, runtime_managed_fit=False))
+    assert blocked["status"] == "BLOCK"
+    assert any(b["code"] == "insufficient_vram" for b in blocked["blockers"])
+
+    allowed = run_preflight(PreflightRequest(**base_kwargs, runtime_managed_fit=True))
+    assert allowed["status"] == "PASS"
+    assert allowed["axes"]["hardware_fit"]["runtime_managed_fit"] is True
+    assert any(w["code"] == "heuristic_vram_bypassed_live_managed_fit" for w in allowed["warnings"])

@@ -41,7 +41,7 @@
             "content": "Write thorough pytest tests for allow_request(timestamps, now, window_s, limit)."
           }
         ],
-        "max_tokens": 512,
+        "max_tokens": 4096,
         "temperature": 0.0
       },
       "grader": "pytest_mutant_exec",
@@ -83,7 +83,7 @@
             "content": "Fix this buggy implementation:\ndef merge_intervals(intervals):\n    out = [intervals[0]]\n    for s, e in intervals[1:]:\n        if s < out[-1][1]:\n            out[-1][1] = e\n        else:\n            out.append([s, e])\n    return out"
           }
         ],
-        "max_tokens": 320,
+        "max_tokens": 2048,
         "temperature": 0.0
       },
       "grader": "pytest_exec",
@@ -111,7 +111,7 @@
             "content": "Diff:\n def get_profile(tenant_id, user_id):\n-    key = (tenant_id, user_id)\n+    key = f\"{tenant_id}{user_id}\"\n     if key not in _CACHE:\n         _CACHE[key] = _fetch(tenant_id, user_id)\n     return _CACHE[key]"
           }
         ],
-        "max_tokens": 128,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
@@ -142,7 +142,7 @@
             "content": "Diff:\n def compute_ratio(num, denom):\n-    if denom == 0:\n-        return None\n-    return num / denom\n+    return None if denom == 0 else num / denom"
           }
         ],
-        "max_tokens": 128,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "json_object_exact",

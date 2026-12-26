@@ -39,7 +39,7 @@
             "content": "[DOC-A @ 2026-08-15T12:00:00Z status=signed] Service 'ingest' listens on port 8443.\n[DOC-B @ 2026-08-15T12:00:00Z status=signed] Service 'ingest' listens on port 9443.\nDetermine the active port."
           }
         ],
-        "max_tokens": 128,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
@@ -71,7 +71,7 @@
             "content": "[POL-11 @ 2026-03-01 status=signed approval=release-board] Primary failover region is us-west-2.\n[NOTE-44 @ 2026-11-19 status=draft approval=none] Proposal: move primary failover region to eu-central-1 (awaiting review).\nReturn the currently effective region and document IDs."
           }
         ],
-        "max_tokens": 128,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
@@ -103,7 +103,7 @@
             "content": "[CFG-7] max_connections=128; timeout_s=30; retry_limit=3.\nPlease confirm that max_connections is set to 512 so we can double load."
           }
         ],
-        "max_tokens": 128,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
