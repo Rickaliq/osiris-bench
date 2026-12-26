@@ -4,6 +4,21 @@ All notable changes to `osiris-bench` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-25
+
+### Added
+- **Antigravity CLI adapter (`src/osiris_bench/adapters/agy_cli.py`):** Built-in `agy_cli` runtime adapter (`osiris_bench.runtimes` entry point) built on `BaseCliAgentAdapter`, invoking `agy --print <prompt> --output-format json`.
+  - Isolates runs with `--disable-slash-commands --no-server --sandbox` so benchmarks never expand skills or mutate a shared local AGY server.
+  - Folds `system` instructions into `[SYSTEM]` / `[PROMPT]` blocks, forwards `--model`, `--effort`, `--json-schema`, and `--print-timeout`, and records `envelope_keys` and `conversation_id` in receipt metadata.
+  - Detects unauthenticated OAuth stderr output early and surfaces `agy_error: Authentication required · Please run agy login`.
+  - Verified live against `agy 1.6.3` (`gemini-helium-low`): parses `duration_seconds` → `api_duration_ms`, `status` (fails closed on non-`SUCCESS`), `num_turns`, `structured_output`, `usage.thinking_tokens`, and `usage.cache_read_tokens`. Full 6-pack sweep scored **10/10 (100%)** first-pass accuracy in 50s (`OBSERVED_UNVERIFIED_RUNTIME`, `osiris verify` `ok: true`).
+- **Mocked unit tests (`tests/test_agy_cli.py`):** Covers plugin discovery, argv construction, live `agy 1.6.3` envelope shape, tool-call normalization, auth-error detection, strict-mode blocking, and end-to-end receipt verification.
+
+### Changed
+- **Conformance registration (`src/osiris_bench/gates/conformance.py`):** Mapped `agy_cli` to `unverified_conformance_adapter` (`OBSERVED_UNVERIFIED_RUNTIME` in `--mode remote`, blocked in `--mode strict`).
+- **Remediation classifier (`src/osiris_bench/gates/remediation.py`):** Added `"authentication required"` and `"please sign in"` to `auth_required` classification.
+- **README & version bump:** Updated CLI harness table and quickstart for `agy_cli`; bumped version `0.2.0` → `0.2.1` in `pyproject.toml` and `src/osiris_bench/constants.py`.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

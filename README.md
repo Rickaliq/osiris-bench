@@ -72,8 +72,18 @@ osiris report --open
 | Runtime ID | CLI | Status | Notes |
 |---|---|---|---|
 | `claude_cli` | `claude -p --output-format json` | Built-in (`v0.2.0`) | Uses `--safe-mode --strict-mcp-config --no-session-persistence --permission-prompts none --tools ""` by default (preserves OAuth). Emits `OBSERVED_UNVERIFIED_RUNTIME` with `cost_usd`, `api_duration_ms`, and `harness_meta`. |
-| `codex_cli` | `codex exec` | Planned (`v0.2.1`) | Builds on shared `BaseCliAgentAdapter`. |
-| `agy_cli` | `agy -p --output-format json` | Planned (`v0.2.2`) | Builds on shared `BaseCliAgentAdapter`. |
+| `agy_cli` | `agy --print --output-format json` | Built-in (`v0.2.1`) | Uses `--disable-slash-commands --no-server --sandbox` to isolate from shared server state and slash-command expansion. Detects unauthenticated OAuth prompts and emits `auth_required` remediation. |
+| `codex_cli` | `codex exec` | Planned (`v0.2.2`) | Builds on shared `BaseCliAgentAdapter`. |
+
+```bash
+# Run against Google Antigravity CLI (requires `agy login`)
+osiris run \
+  --model gemini-2.5-pro \
+  --runtime agy_cli \
+  --role router_triage \
+  --mode remote \
+  --effort medium
+```
 
 > **Opt-in live smoke test (incurs API / subscription usage):** `osiris run --model sonnet --runtime claude_cli --role router_triage --mode remote --warmups 0 --repetitions 1 --max-budget-usd 0.25`
 

@@ -22,7 +22,16 @@ def classify_failure(
         return "cli_not_found", probe_errors[0] if probe_errors else "CLI binary not found"
     if any(
         tok in err_blob
-        for tok in ("not logged in", "please run /login", "unauthorized", "invalid api key", "http_401", "http_403")
+        for tok in (
+            "not logged in",
+            "please run /login",
+            "authentication required",
+            "please sign in",
+            "unauthorized",
+            "invalid api key",
+            "http_401",
+            "http_403",
+        )
     ):
         return "auth_required", probe_errors[0] if probe_errors else (reasons[0] if reasons else "Authentication required")
     if any(tok in err_blob for tok in ("timeout", "timed out", "connection refused", "unreachable")):
