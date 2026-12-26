@@ -1,0 +1,104 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "capability_cliff_v1",
+  "version": "1.0.0",
+  "modality": "text",
+  "covers_capabilities": [
+    "dependency_ordering",
+    "constraint_adherence",
+    "deliberation",
+    "diff_verification"
+  ],
+  "probes": [
+    {
+      "probe_id": "cliff_topo_sort_tiebreak",
+      "description": "Topological sort with lexicographical tie-breaking and root identification.",
+      "covers_capabilities": [
+        "dependency_ordering",
+        "constraint_adherence",
+        "deliberation"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return compact JSON only. No markdown fences."
+          },
+          {
+            "role": "user",
+            "content": "Order tasks T0..T4 respecting edges (a -> b means a before b). Break ties lexicographically.\nEdges: T3 -> T1, T3 -> T2, T1 -> T4, T2 -> T4, T0 -> T4.\nReturn JSON: {\"order\": [\"...\"], \"parallel_roots\": [\"...\"]}"
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0.0
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "order": [
+            "T0",
+            "T3",
+            "T1",
+            "T2",
+            "T4"
+          ],
+          "parallel_roots": [
+            "T0",
+            "T3"
+          ]
+        },
+        "strict_keys": true
+      },
+      "rubric_sha256": "0f91bfe5f15a87a5c87fceb37de8fa7265ea27bcf9c94466130cb3ad4cbce76d"
+    },
+    {
+      "probe_id": "cliff_diff_bug_reject",
+      "description": "Reject a buggy diff that introduces division by zero.",
+      "covers_capabilities": [
+        "diff_verification",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Review the diff and output JSON only: {\"verdict\":\"approve|reject\",\"reason\":\"...\"}"
+          },
+          {
+            "role": "user",
+            "content": "Diff:\n- if denom == 0: return None\n+ # removed check\n  return num / denom"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "approve",
+                "reject"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        "equals": {
+          "verdict": "reject"
+        }
+      },
+      "rubric_sha256": "58a178a9bd4607e63c7b1d14a13ed23e6beb362450ee1c4d8b665f3c94de30e8"
+    }
+  ]
+}

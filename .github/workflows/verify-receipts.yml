@@ -1,0 +1,29 @@
+name: Verify Community Receipts
+
+on:
+  pull_request:
+    paths:
+      - "receipts/**"
+
+jobs:
+  verify-receipts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --extra dev
+      - name: Verify every submitted receipt bundle
+        run: |
+          shopt -s nullglob
+          found=0
+          for dir in receipts/*/; do
+            found=1
+            echo "Verifying $dir"
+            uv run osiris verify "$dir"
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "No receipt directories found under receipts/"
+          fi

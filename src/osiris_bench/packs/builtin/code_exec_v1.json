@@ -1,0 +1,66 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "code_exec_v1",
+  "version": "1.0.0",
+  "modality": "text",
+  "covers_capabilities": [
+    "coding_edit",
+    "pytest_drafting"
+  ],
+  "probes": [
+    {
+      "probe_id": "code_safe_tps",
+      "description": "Implement calc_tps(tokens, elapsed_s) guarding None and <= 0.",
+      "covers_capabilities": [
+        "coding_edit"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return only Python code for function calc_tps(tokens, elapsed_s). Return None when tokens is None or elapsed_s is None or elapsed_s <= 0."
+          },
+          {
+            "role": "user",
+            "content": "Write calc_tps(tokens, elapsed_s)."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0.0
+      },
+      "grader": "pytest_exec",
+      "rubric": {
+        "require_substring": "def calc_tps",
+        "test_harness": "def test_calc_tps():\n    assert calc_tps(100, 2.0) == 50.0\n    assert calc_tps(100, 0) is None\n    assert calc_tps(100, -1) is None\n    assert calc_tps(None, 2.0) is None\n    assert calc_tps(10, None) is None\n"
+      },
+      "rubric_sha256": "4c2600a6438b14ad0bcfef007aede6b37cbd811cdf861f0a8612c400b0af350b"
+    },
+    {
+      "probe_id": "code_pytest_draft_safe_div",
+      "description": "Draft pytest tests covering zero division for safe_div(a, b).",
+      "covers_capabilities": [
+        "pytest_drafting"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return only Python pytest test function(s) named test_* for safe_div(a, b) which returns None on division by zero."
+          },
+          {
+            "role": "user",
+            "content": "Write unit tests for safe_div(a, b)."
+          }
+        ],
+        "max_tokens": 200,
+        "temperature": 0.0
+      },
+      "grader": "pytest_exec",
+      "rubric": {
+        "require_substring": "def test_",
+        "preamble": "def safe_div(a, b):\n    if b == 0:\n        return None\n    return a / b\n"
+      },
+      "rubric_sha256": "73d47e55798a425576b2c6f75ba293bc66f06c873626ea8237b3ed94e0050745"
+    }
+  ]
+}

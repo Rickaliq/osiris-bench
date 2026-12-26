@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Osiris Bench — Benchmark Explorer</title>
+<style>
+:root {
+  --bg: #0b0e14; --panel: #131822; --panel-2: #1a2130; --border: #263044;
+  --text: #e6ebf2; --muted: #8f9bb0; --accent: #6ea8fe;
+  --ok: #4ade80; --ok-bg: #102b1c; --warn: #fbbf24; --warn-bg: #33260e;
+  --err: #fb7185; --err-bg: #381420; --info: #38bdf8; --info-bg: #112a38;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.45; }
+.wrap { max-width: 1400px; margin: 0 auto; padding: 1.4rem; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.75rem; margin-bottom: 1rem; }
+h1 { margin: 0; font-size: 1.45rem; letter-spacing: -0.02em; }
+.sub { color: var(--muted); font-size: 0.85rem; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 0.9rem; }
+.kpi .lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.kpi .val { font-size: 1.35rem; font-weight: 700; margin-top: 0.15rem; font-variant-numeric: tabular-nums; }
+.filters { display: flex; flex-wrap: wrap; gap: 0.55rem; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.7rem; margin-bottom: 1rem; }
+input, select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 0.4rem 0.65rem; font-size: 0.84rem; }
+input[type=search] { flex: 1; min-width: 220px; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.95rem; margin-bottom: 1rem; overflow-x: auto; }
+.panel h2 { margin: 0 0 0.7rem; font-size: 1rem; }
+table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+th, td { padding: 0.52rem 0.62rem; border-bottom: 1px solid var(--border); text-align: left; }
+th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; padding: 0.14rem 0.5rem; border-radius: 999px; font-size: 0.7rem; font-weight: 700; white-space: nowrap; }
+.pill.VERIFIED { background: var(--ok-bg); color: var(--ok); }
+.pill.OBSERVED_UNVERIFIED_RUNTIME { background: var(--info-bg); color: var(--info); }
+.pill.APPLIED_UNVERIFIED { background: var(--warn-bg); color: var(--warn); }
+.pill.FAILED { background: var(--err-bg); color: var(--err); }
+.scatter { width: 100%; height: 280px; background: #0e131c; border-radius: 8px; border: 1px solid var(--border); }
+.empty { color: var(--muted); text-align: center; padding: 2rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Osiris Bench Explorer</h1>
+      <div class="sub" id="meta"></div>
+    </div>
+    <div class="sub">Receipt-backed model evaluations · Apache-2.0</div>
+  </header>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="filters">
+    <input type="search" id="q" placeholder="Filter by model, runtime, role, or run ID...">
+    <select id="hwFilter"><option value="">All hardware</option></select>
+    <select id="roleFilter"><option value="">All roles</option></select>
+    <select id="verdictFilter">
+      <option value="">All verdicts</option>
+      <option value="VERIFIED">VERIFIED</option>
+      <option value="OBSERVED_UNVERIFIED_RUNTIME">OBSERVED_UNVERIFIED_RUNTIME</option>
+      <option value="APPLIED_UNVERIFIED">APPLIED_UNVERIFIED</option>
+      <option value="FAILED">FAILED</option>
+    </select>
+  </section>
+
+  <section class="panel">
+    <h2>Accuracy vs Decode Throughput (tok/s)</h2>
+    <svg id="chart" class="scatter" viewBox="0 0 900 280" preserveAspectRatio="xMidYMid meet"></svg>
+  </section>
+
+  <section class="panel">
+    <h2>Indexed Runs</h2>
+    <div id="tableWrap"></div>
+  </section>
+</div>
+
+<script id="osiris-data" type="application/json">__OSIRIS_DATA__</script>
+<script>
+const DATA = JSON.parse(document.getElementById("osiris-data").textContent);
+const $ = (id) => document.getElementById(id);
+
+$("meta").textContent = `Generated ${DATA.generated_at} · ${DATA.summary.total_runs} runs across ${DATA.hardware_signatures.length} hardware profile(s)`;
+
+const kpis = [
+  ["Total Runs", DATA.summary.total_runs],
+  ["VERIFIED", DATA.summary.verified_runs],
+  ["Remote Observed", DATA.summary.observed_remote_runs],
+  ["Applied Unverified", DATA.summary.unverified_runs],
+  ["Failed", DATA.summary.failed_runs],
+];
+$("kpis").innerHTML = kpis.map(([l, v]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join("");
+
+for (const hw of DATA.hardware_signatures) {
+  const o = document.createElement("option"); o.value = hw; o.textContent = hw; $("hwFilter").appendChild(o);
+}
+for (const role of DATA.roles) {
+  const o = document.createElement("option"); o.value = role; o.textContent = role; $("roleFilter").appendChild(o);
+}
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+
+function render() {
+  const q = $("q").value.trim().toLowerCase();
+  const hw = $("hwFilter").value;
+  const role = $("roleFilter").value;
+  const verdict = $("verdictFilter").value;
+  const rows = DATA.runs.filter((r) => {
+    if (hw && r.hardware_signature !== hw) return false;
+    if (role && r.role_id !== role) return false;
+    if (verdict && r.verdict !== verdict) return false;
+    if (q && !`${r.model_id} ${r.runtime_id} ${r.role_id} ${r.run_id} ${r.hardware_signature}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (!rows.length) {
+    $("tableWrap").innerHTML = `<div class="empty">No matching benchmark runs.</div>`;
+    $("chart").innerHTML = `<text x="450" y="145" text-anchor="middle" fill="#8f9bb0" font-size="14">No data to plot</text>`;
+    return;
+  }
+
+  $("tableWrap").innerHTML = `<table>
+    <thead><tr>
+      <th>Model</th><th>Role</th><th>Runtime</th><th>Hardware</th>
+      <th class="num">First-Pass</th><th class="num">Decode tok/s</th><th class="num">CV%</th>
+      <th>Verdict</th><th>Recorded</th>
+    </tr></thead>
+    <tbody>${rows.map((r) => `<tr>
+      <td><strong>${esc(r.model_id)}</strong><div class="sub">${esc(r.settings_hash)}</div></td>
+      <td>${esc(r.role_id)}</td>
+      <td>${esc(r.runtime_id)} <span class="sub">(${esc(r.mode)})</span></td>
+      <td>${esc(r.hardware_signature)}</td>
+      <td class="num">${r.first_pass_accuracy != null ? (r.first_pass_accuracy * 100).toFixed(1) + "%" : "—"}</td>
+      <td class="num">${r.avg_decode_tps != null ? Number(r.avg_decode_tps).toFixed(1) : "—"}</td>
+      <td class="num">${r.tps_cv_pct != null ? Number(r.tps_cv_pct).toFixed(1) + "%" : "—"}</td>
+      <td><span class="pill ${esc(r.verdict)}">${esc(r.verdict)}</span></td>
+      <td class="sub">${esc(r.recorded_at)}</td>
+    </tr>`).join("")}</tbody>
+  </table>`;
+
+  const pts = rows.filter((r) => r.avg_decode_tps != null && r.first_pass_accuracy != null);
+  const maxTps = Math.max(20, ...pts.map((p) => Number(p.avg_decode_tps))) * 1.1;
+  const colorMap = { VERIFIED: "#4ade80", OBSERVED_UNVERIFIED_RUNTIME: "#38bdf8", APPLIED_UNVERIFIED: "#fbbf24", FAILED: "#fb7185" };
+  let svg = `<line x1="60" y1="240" x2="870" y2="240" stroke="#263044"/><line x1="60" y1="20" x2="60" y2="240" stroke="#263044"/>`;
+  svg += `<text x="465" y="268" text-anchor="middle" fill="#8f9bb0" font-size="11">Decode Throughput (tok/s)</text>`;
+  svg += `<text x="18" y="135" text-anchor="middle" fill="#8f9bb0" font-size="11" transform="rotate(-90 18 135)">First-Pass Accuracy</text>`;
+  for (const pct of [0, 0.5, 1]) {
+    const y = 240 - pct * 210;
+    svg += `<line x1="60" y1="${y}" x2="870" y2="${y}" stroke="#1d2535" stroke-dasharray="4 4"/>`;
+    svg += `<text x="52" y="${y + 4}" text-anchor="end" fill="#8f9bb0" font-size="10">${Math.round(pct * 100)}%</text>`;
+  }
+  for (const p of pts) {
+    const x = 60 + (Number(p.avg_decode_tps) / maxTps) * 800;
+    const y = 240 - Number(p.first_pass_accuracy) * 210;
+    const c = colorMap[p.verdict] || "#6ea8fe";
+    svg += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" fill="${c}" fill-opacity="0.88" stroke="#0b0e14" stroke-width="1.5"><title>${esc(p.model_id)} (${esc(p.role_id)}): ${(p.first_pass_accuracy*100).toFixed(1)}% @ ${p.avg_decode_tps} tok/s [${esc(p.verdict)}]</title></circle>`;
+  }
+  $("chart").innerHTML = svg;
+}
+
+["q", "hwFilter", "roleFilter", "verdictFilter"].forEach((id) => $(id).addEventListener("input", render));
+render();
+</script>
+</body>
+</html>

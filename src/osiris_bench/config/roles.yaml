@@ -1,0 +1,104 @@
+version: 1
+
+roles:
+  router_triage:
+    id: router_triage
+    label: "Router & Triage Worker"
+    description: "Fast classification, routing, and strict JSON extraction."
+    modality: text
+    required_capabilities: [json_schema_strict, tool_calling]
+    min_vram_gib: 4.0
+    slas:
+      min_ctx: 8192
+      min_decode_tps: 20.0
+      concurrency: 1
+      first_pass_accuracy_min: 1.0
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 25.0
+    probe_packs: [core_json_v1, tool_calling_v1]
+
+  coding_worker:
+    id: coding_worker
+    label: "Coding & Tool-Use Worker"
+    description: "Scoped code edits, pytest drafting, and tool disambiguation."
+    modality: text
+    required_capabilities: [coding_edit, pytest_drafting, tool_calling]
+    min_vram_gib: 8.0
+    slas:
+      min_ctx: 16384
+      min_decode_tps: 12.0
+      concurrency: 1
+      first_pass_accuracy_min: 1.0
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 25.0
+    probe_packs: [code_exec_v1, tool_calling_v1]
+
+  reviewer_critic:
+    id: reviewer_critic
+    label: "Reviewer & Critic"
+    description: "Blinded diff review, constraint adherence, and abstention calibration."
+    modality: text
+    required_capabilities: [diff_verification, refusal_calibration, constraint_adherence]
+    min_vram_gib: 6.0
+    slas:
+      min_ctx: 16384
+      min_decode_tps: 12.0
+      concurrency: 1
+      first_pass_accuracy_min: 1.0
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 25.0
+    probe_packs: [abstention_v1, capability_cliff_v1]
+
+  deep_reasoner:
+    id: deep_reasoner
+    label: "Deep Reasoner & Planner"
+    description: "Multi-constraint dependency ordering, conflict resolution, and deliberation."
+    modality: text
+    required_capabilities: [deliberation, dependency_ordering, evidence_conflict_resolution]
+    min_vram_gib: 12.0
+    slas:
+      min_ctx: 32768
+      min_decode_tps: 8.0
+      concurrency: 1
+      first_pass_accuracy_min: 1.0
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 25.0
+    probe_packs: [capability_cliff_v1, abstention_v1]
+
+  summarizer_reducer:
+    id: summarizer_reducer
+    label: "Summarizer & Reducer"
+    description: "Structured synthesis and conflict-aware summarization."
+    modality: text
+    required_capabilities: [summarization, evidence_conflict_resolution, json_schema_strict]
+    min_vram_gib: 4.0
+    slas:
+      min_ctx: 16384
+      min_decode_tps: 15.0
+      concurrency: 1
+      first_pass_accuracy_min: 1.0
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 25.0
+    probe_packs: [core_json_v1, abstention_v1]
+
+  long_context:
+    id: long_context
+    label: "Long-Context Recall"
+    description: "Needle-in-haystack retrieval and strict JSON extraction across long context."
+    modality: text
+    required_capabilities: [long_context_needle, json_schema_strict]
+    min_vram_gib: 8.0
+    slas:
+      min_ctx: 16384
+      min_decode_tps: 10.0
+      concurrency: 1
+      first_pass_accuracy_min: 1.0
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 25.0
+    probe_packs: [long_context_v1, core_json_v1]

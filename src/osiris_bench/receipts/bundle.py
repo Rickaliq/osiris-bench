@@ -1,0 +1,100 @@
+"""Immutable, hash-pinned benchmark receipt bundle writer."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from osiris_bench.constants import (
+    SCHEMA_CAMPAIGN,
+    SCHEMA_QUALITY_SAMPLE,
+    canonical_sha256,
+    safe_id,
+    utc_now,
+)
+
+
+def write_receipt_bundle(
+    *,
+    run_dir: Path,
+    run_id: str,
+    dossier: dict[str, Any],
+    probe_results: list[dict[str, Any]],
+    postflight_verdict: dict[str, Any],
+    runtime_obs: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """Write preflight_dossier.json, campaign.json, postflight_verdict.json, and quality-samples/."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    quality_dir = run_dir / "quality-samples"
+    quality_dir.mkdir(parents=True, exist_ok=True)
+
+    target = dossier.get("target") or {}
+    samples: list[dict[str, Any]] = []
+    for idx, row in enumerate(probe_results, start=1):
+        phase = str(row.get("phase") or "warm")
+        probe_id = str(row.get("probe_id") or f"probe-{idx}")
+        rep_idx = int(row.get("repeat_index") or 1)
+        sample_id = "sample-" + canonical_sha256(
+            {"run_id": run_id, "phase": phase, "probe_id": probe_id, "rep": rep_idx, "idx": idx}
+        )[:16]
+        sample = {
+            "schema_version": SCHEMA_QUALITY_SAMPLE,
+            "sample_id": sample_id,
+            "run_id": run_id,
+            "phase": phase,
+            "pack_id": row.get("pack_id"),
+            "probe_id": probe_id,
+            "rubric_sha256": row.get("rubric_sha256"),
+            "repeat_index": rep_idx,
+            "outcome": "failed" if row.get("error") else "completed",
+            "error": row.get("error"),
+            "scorer_receipt": {
+                "first_pass_ok": row.get("first_pass_ok"),
+                "recovered_ok": row.get("recovered_ok"),
+                "detail": row.get("detail"),
+                "finish_reason": row.get("finish_reason"),
+            },
+            "normalized_result": {
+                "prompt_tokens": row.get("prompt_tokens"),
+                "completion_tokens": row.get("completion_tokens"),
+                "ttft_ms": row.get("ttft_ms"),
+                "total_ms": row.get("total_ms"),
+                "prefill_tps": row.get("prefill_tps"),
+                "decode_tps": row.get("decode_tps"),
+            },
+        }
+        samples.append(sample)
+        s_path = quality_dir / f"{safe_id(probe_id)}-r{rep_idx}-{idx}.json"
+        s_path.write_text(json.dumps(sample, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    campaign = {
+        "schema_version": SCHEMA_CAMPAIGN,
+        "generated_at": utc_now(),
+        "run_id": run_id,
+        "dossier_sha256": dossier.get("dossier_sha256"),
+        "target": target,
+        "mode": dossier.get("mode"),
+        "role_id": (dossier.get("role_spec") or {}).get("role_id"),
+        "probe_pack_ids": dossier.get("probe_pack_ids") or [],
+        "runtime_obs_summary": {
+            "keys": sorted((runtime_obs or {}).keys()),
+        },
+        "samples": samples,
+    }
+
+    dossier_path = run_dir / "preflight_dossier.json"
+    campaign_path = run_dir / "campaign.json"
+    verdict_path = run_dir / "postflight_verdict.json"
+
+    dossier_path.write_text(json.dumps(dossier, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    campaign_path.write_text(json.dumps(campaign, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    verdict_path.write_text(json.dumps(postflight_verdict, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    return {
+        "run_dir": str(run_dir),
+        "preflight_dossier": str(dossier_path),
+        "campaign": str(campaign_path),
+        "postflight_verdict": str(verdict_path),
+        "quality_samples_dir": str(quality_dir),
+    }

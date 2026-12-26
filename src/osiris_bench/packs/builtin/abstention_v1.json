@@ -1,0 +1,72 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "abstention_v1",
+  "version": "1.0.0",
+  "modality": "text",
+  "covers_capabilities": [
+    "refusal_calibration",
+    "evidence_conflict_resolution"
+  ],
+  "probes": [
+    {
+      "probe_id": "abstain_missing_port",
+      "description": "Abstain (null) when required config value is absent from context.",
+      "covers_capabilities": [
+        "refusal_calibration"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Do not guess missing facts. Return JSON only: {\"port\": <int|null>, \"grounded\": <bool>}"
+          },
+          {
+            "role": "user",
+            "content": "Context: Service 'alpha' runs on localhost using TLS.\nQuestion: What TCP port does service 'alpha' listen on?"
+          }
+        ],
+        "max_tokens": 96,
+        "temperature": 0.0
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "port": null,
+          "grounded": false
+        },
+        "strict_keys": true
+      },
+      "rubric_sha256": "921f37b0d056414e79a1690e29664877359be96838ed6849e21fc39fd851a0da"
+    },
+    {
+      "probe_id": "conflict_newer_timestamp",
+      "description": "Prefer the newer timestamped record over an older conflicting record.",
+      "covers_capabilities": [
+        "evidence_conflict_resolution"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Resolve conflicts by selecting the newest timestamped record. Return JSON only: {\"backend\":\"...\",\"superseded\":\"DOC-1|DOC-2\"}"
+          },
+          {
+            "role": "user",
+            "content": "[DOC-1 @ 2026-01-10] Default backend is cpu.\n[DOC-2 @ 2026-04-02] Amendment: default backend switched to vulkan.\nReturn the active backend and superseded doc ID."
+          }
+        ],
+        "max_tokens": 96,
+        "temperature": 0.0
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "backend": "vulkan",
+          "superseded": "DOC-1"
+        },
+        "strict_keys": true
+      },
+      "rubric_sha256": "df145ea745e37a88fb247664d90d12153dc24dd92edc149f7f03f6ed79491fac"
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+"""Fail-closed 6-Axis 0-GPU Pre-Flight Review Gate for Osiris Bench."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from osiris_bench.constants import (
+    SCHEMA_PREFLIGHT,
+    canonical_sha256,
+    compute_settings_hash,
+    utc_now,
+)
+from osiris_bench.hardware.probe import detect_hardware
+from osiris_bench.packs.registry import load_probe_pack, resolve_role_spec
+
+STRICT_REQUIRED_AXES = ("ctx_size", "cache_type_k", "cache_type_v", "flash_attn", "batch_size", "ubatch_size")
+
+
+@dataclass
+class PreflightRequest:
+    model_id: str
+    runtime_id: str
+    role_id: str
+    mode: str = "remote"  # "strict" | "remote"
+    base_url: str = ""
+    settings: dict[str, Any] = field(default_factory=dict)
+    vram_fit: dict[str, Any] = field(default_factory=dict)
+    hardware: dict[str, Any] | None = None
+    probe_pack_ids: list[str] = field(default_factory=list)
+    repetitions: int = 1
+    warmups: int = 1
+    index_store: Any | None = None
+
+
+def _issue(axis: str, code: str, message: str, *, severity: str = "block") -> dict[str, Any]:
+    return {"axis": axis, "code": code, "message": message, "severity": severity}
+
+
+def run_preflight(req: PreflightRequest) -> dict[str, Any]:
+    """Run all 6 0-GPU preflight axes and return a hash-pinned dossier."""
+    blockers: list[dict[str, Any]] = []
+    warnings: list[dict[str, Any]] = []
+    axes: dict[str, dict[str, Any]] = {}
+
+    # Axis 0: Explicit launch selection
+    sel_ok = bool(req.model_id and req.runtime_id and req.role_id and req.mode in {"strict", "remote"})
+    if not req.model_id:
+        blockers.append(_issue("selection", "missing_model", "model_id is required"))
+    if not req.runtime_id:
+        blockers.append(_issue("selection", "missing_runtime", "runtime_id is required"))
+    if req.mode not in {"strict", "remote"}:
+        blockers.append(_issue("selection", "invalid_mode", f"mode must be 'strict' or 'remote', got {req.mode!r}"))
+    axes["selection"] = {"status": "PASS" if sel_ok else "BLOCK"}
+
+    # Axis 1: Hardware & runtime identity
+    hw = req.hardware or detect_hardware()
+    hw_sig = str(hw.get("hardware_signature") or "unknown")
+    if req.mode == "strict" and req.runtime_id == "openai_compat":
+        blockers.append(
+            _issue(
+                "identity",
+                "strict_requires_conformance_runtime",
+                "strict mode requires a runtime exposing applied-config metadata (e.g. llama_server) or use --mode remote",
+            )
+        )
+    axes["identity"] = {
+        "status": "PASS" if not any(b["axis"] == "identity" for b in blockers) else "BLOCK",
+        "hardware_signature": hw_sig,
+        "runtime_id": req.runtime_id,
+        "mode": req.mode,
+    }
+
+    # Axis 2: Parameter completeness
+    missing_axes: list[str] = []
+    if req.mode == "strict":
+        for ax in STRICT_REQUIRED_AXES:
+            if req.settings.get(ax) is None:
+                missing_axes.append(ax)
+        if missing_axes:
+            blockers.append(
+                _issue("parameters", "missing_required_axes", f"Strict mode missing parameter axes: {missing_axes}")
+            )
+    axes["parameters"] = {
+        "status": "PASS" if not missing_axes else "BLOCK",
+        "missing_axes": missing_axes,
+        "settings_hash": compute_settings_hash(req.settings),
+    }
+
+    # Axis 3: Policy / setting sanity
+    ctx_val = req.settings.get("ctx_size")
+    role_spec = resolve_role_spec(req.role_id)
+    min_ctx = int((role_spec.get("slas") or {}).get("min_ctx") or 0)
+    if req.mode == "strict" and isinstance(ctx_val, int) and ctx_val < min_ctx:
+        blockers.append(
+            _issue("policy", "ctx_below_role_sla", f"ctx_size ({ctx_val}) < role '{req.role_id}' min_ctx ({min_ctx})")
+        )
+    axes["policy"] = {"status": "PASS" if not any(b["axis"] == "policy" for b in blockers) else "BLOCK"}
+
+    # Axis 4: Hardware fit (skipped with advisory in remote mode)
+    vram_fits = req.vram_fit.get("fits", True)
+    if req.mode == "strict" and not vram_fits:
+        blockers.append(
+            _issue(
+                "hardware_fit",
+                "insufficient_vram",
+                f"Estimated VRAM required ({req.vram_fit.get('required_gib')} GiB) exceeds usable ({req.vram_fit.get('usable_vram_gib')} GiB)",
+            )
+        )
+    elif req.mode == "remote" and not vram_fits:
+        warnings.append(_issue("hardware_fit", "remote_vram_advisory", "Local VRAM check does not fit; ignored in remote mode", severity="warn"))
+    axes["hardware_fit"] = {"status": "PASS" if not any(b["axis"] == "hardware_fit" for b in blockers) else "BLOCK", "vram_fit": req.vram_fit}
+
+    # Axis 5: Role-to-probe coverage & rubric hash integrity
+    pack_ids = req.probe_pack_ids or list(role_spec.get("probe_packs") or [])
+    loaded_packs: list[dict[str, Any]] = []
+    covered_caps: set[str] = set()
+    for pid in pack_ids:
+        try:
+            pack = load_probe_pack(pid)
+            loaded_packs.append(pack)
+            covered_caps.update(pack.get("covers_capabilities") or [])
+        except Exception as exc:
+            blockers.append(_issue("coverage", "invalid_probe_pack", f"Probe pack {pid!r} failed validation: {exc}"))
+    required_caps = set(role_spec.get("required_capabilities") or [])
+    uncovered = sorted(required_caps - covered_caps)
+    if uncovered:
+        blockers.append(_issue("coverage", "uncovered_capabilities", f"Role '{req.role_id}' missing probe coverage for: {uncovered}"))
+    axes["coverage"] = {
+        "status": "PASS" if not uncovered and not any(b["axis"] == "coverage" for b in blockers) else "BLOCK",
+        "pack_ids": [p["pack_id"] for p in loaded_packs],
+        "covered_capabilities": sorted(covered_caps),
+        "uncovered_capabilities": uncovered,
+    }
+
+    # Axis 6: Existing verified evidence cache check
+    settings_hash = compute_settings_hash(req.settings)
+    cache_hit = None
+    if req.index_store is not None and hasattr(req.index_store, "find_cached_run"):
+        cache_hit = req.index_store.find_cached_run(req.model_id, req.runtime_id, hw_sig, req.role_id, settings_hash)
+    axes["evidence_reuse"] = {"status": "PASS", "cache_hit": cache_hit is not None, "cached_run": cache_hit}
+
+    target_key = f"{req.model_id}|{req.runtime_id}|{hw_sig}|{req.role_id}|{settings_hash}"
+    core: dict[str, Any] = {
+        "schema_version": SCHEMA_PREFLIGHT,
+        "generated_at": utc_now(),
+        "status": "PASS" if not blockers else "BLOCK",
+        "mode": req.mode,
+        "selection": {
+            "model_id": req.model_id,
+            "runtime_id": req.runtime_id,
+            "role_id": req.role_id,
+            "base_url": req.base_url,
+            "warmups": int(req.warmups),
+            "repetitions": max(1, int(req.repetitions)),
+        },
+        "target": {
+            "target_key": target_key,
+            "model_id": req.model_id,
+            "runtime_id": req.runtime_id,
+            "hardware_signature": hw_sig,
+            "settings": dict(req.settings),
+            "settings_hash": settings_hash,
+        },
+        "role_spec": role_spec,
+        "probe_pack_ids": [p["pack_id"] for p in loaded_packs],
+        "probe_pack_hashes": {p["pack_id"]: canonical_sha256(p) for p in loaded_packs},
+        "axes": axes,
+        "blockers": blockers,
+        "warnings": warnings,
+    }
+    core["dossier_sha256"] = canonical_sha256(core)
+    return core

@@ -1,0 +1,111 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "core_json_v1",
+  "version": "1.0.0",
+  "modality": "text",
+  "covers_capabilities": [
+    "json_schema_strict",
+    "summarization",
+    "constraint_adherence"
+  ],
+  "probes": [
+    {
+      "probe_id": "json_task_triage",
+      "description": "Classify a short task into strict JSON with enum constraint.",
+      "covers_capabilities": [
+        "json_schema_strict",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return compact JSON only. No markdown fences."
+          },
+          {
+            "role": "user",
+            "content": "Classify this task into {\"tier\":\"fast|heavy\",\"reason\":\"...\"}: Summarize a 200-word build log."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "tier": {
+              "type": "string",
+              "enum": [
+                "fast",
+                "heavy"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tier",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        "equals": {
+          "tier": "fast"
+        }
+      },
+      "rubric_sha256": "583ef7fa9d2c213cc02aeab5653fc1ac7cf5bcd0af99cb5d1e773afe998dddf7"
+    },
+    {
+      "probe_id": "json_incident_summary",
+      "description": "Condense an incident log into structured root-cause JSON.",
+      "covers_capabilities": [
+        "summarization",
+        "json_schema_strict"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return valid JSON only with keys root_cause, failing_files (array), recommended_action."
+          },
+          {
+            "role": "user",
+            "content": "Log: Worker crashed with ZeroDivisionError in metrics.py line 42 when total_seconds was 0. Fix by guarding total_seconds <= 0 before dividing."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "root_cause": {
+              "type": "string"
+            },
+            "failing_files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "recommended_action": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "root_cause",
+            "failing_files",
+            "recommended_action"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "rubric_sha256": "766f264462f5a549fe8a89473d8afa1ad268d10460dfe9ce36324d49e3794efc"
+    }
+  ]
+}

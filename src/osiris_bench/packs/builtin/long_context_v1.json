@@ -1,0 +1,43 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "long_context_v1",
+  "version": "1.0.0",
+  "modality": "text",
+  "covers_capabilities": [
+    "long_context_needle",
+    "json_schema_strict"
+  ],
+  "probes": [
+    {
+      "probe_id": "needle_routing_ticket",
+      "description": "Extract an embedded routing ticket from ~1,200 filler tokens.",
+      "covers_capabilities": [
+        "long_context_needle",
+        "json_schema_strict"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Find the ROUTING_RECORD and return compact JSON only: {\"ticket_id\":\"...\",\"lane\":\"...\"}"
+          },
+          {
+            "role": "user",
+            "content": "the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the\n[ROUTING_RECORD ticket_id=REQ-4821 lane=gpu-large]\nthe the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the the\nReturn the ticket_id and lane from ROUTING_RECORD."
+          }
+        ],
+        "max_tokens": 96,
+        "temperature": 0.0
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "ticket_id": "REQ-4821",
+          "lane": "gpu-large"
+        },
+        "strict_keys": true
+      },
+      "rubric_sha256": "73e6c4c96a497b707110380bb2b997da82a6401cad22bdb7b98528d91738c9a5"
+    }
+  ]
+}

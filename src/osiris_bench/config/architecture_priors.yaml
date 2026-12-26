@@ -1,0 +1,154 @@
+schema_version: 1
+epistemic_tag: theoretical_prior
+precedence_rule: "Observed local evidence in osiris.sqlite3 always overrides theoretical priors."
+
+attention_families:
+  mha:
+    kv_multiplier: 2.5
+    kv_crossover_risk: high
+    notes: "1 KV head per Q head; high VRAM and decode KV-bandwidth cost at long contexts."
+  gqa:
+    kv_multiplier: 1.0
+    kv_crossover_risk: moderate
+    notes: "Baseline grouped-query attention; pairs well with asymmetric q8_0/q4_0 KV cache."
+  mqa:
+    kv_multiplier: 0.35
+    kv_crossover_risk: low
+    notes: "Single shared KV head; low KV footprint and bandwidth overhead."
+  mla:
+    kv_multiplier: 0.25
+    kv_crossover_risk: low
+    notes: "Multi-head latent attention compresses KV into a low-rank latent vector."
+  hybrid_linear:
+    kv_multiplier: 0.30
+    kv_crossover_risk: very_low
+    notes: "Constant-size recurrent/SSM state interleaved with sparse full-attention layers."
+
+kv_cache_policy:
+  recommended_default:
+    cache_type_k: q8_0
+    cache_type_v: q4_0
+    flash_attn: true
+    notes: "K-cache governs attention precision; V-cache tolerates q4_0 with minimal quality loss."
+  small_model_floor:
+    max_params_b: 8.0
+    cache_type_k: q8_0
+    cache_type_v: q8_0
+    flash_attn: true
+    notes: "Dense models <8B have small KV footprints; keep both K and V at q8_0."
+  tight_vram_fallback:
+    cache_type_k: q4_0
+    cache_type_v: q4_0
+    flash_attn: true
+    degraded: true
+    notes: "Degraded fallback for non-reasoning short-context fits only."
+  avoid_when_reasoning:
+    - "q4_0/q4_0"
+
+quantization_floors:
+  - id: tiny_dense
+    max_params_b: 4.0
+    min_recommended_quant: Q6_K
+    warn_below_bits: 5.5
+    notes: "Dense models <=4B lose instruction/tool-calling fidelity sharply at Q4_K_M."
+  - id: small_dense
+    max_params_b: 9.0
+    min_recommended_quant: Q5_K_M
+    warn_below_bits: 4.8
+    notes: "Dense models 4B-9B prefer Q5_K_M or Q6_K when VRAM permits."
+  - id: medium_dense
+    max_params_b: 24.0
+    min_recommended_quant: Q4_K_M
+    warn_below_bits: 4.0
+    notes: "10B-24B dense models tolerate Q4_K_M well."
+  - id: large_or_moe
+    max_params_b: null
+    min_recommended_quant: Q4_K_M
+    warn_below_bits: 3.5
+    notes: ">=25B dense or MoE models tolerate Q4_K_M/IQ4_XS if router tensors stay high precision."
+
+model_families:
+  qwen3_dense:
+    display_name: "Qwen3 Dense"
+    aliases: ["qwen3", "qwen2.5", "qwen2"]
+    attention_family: gqa
+    sparsity_profile: dense
+    supports_thinking: true
+    thinking_modes: ["off", "on"]
+    default_kv_policy: recommended_default
+    default_ctx_size: 32768
+    recommended_batch_ubatch: [512, 256]
+  qwen3_moe:
+    display_name: "Qwen3 MoE"
+    aliases: ["qwen3moe", "qwen3_moe", "a3b", "a22b"]
+    attention_family: gqa
+    sparsity_profile: moe_fine_shared
+    supports_thinking: true
+    thinking_modes: ["off", "on"]
+    default_kv_policy: recommended_default
+    default_ctx_size: 32768
+    recommended_batch_ubatch: [512, 256]
+    max_parallel_slots: 2
+  llama_dense:
+    display_name: "Llama Dense"
+    aliases: ["llama3", "llama4", "llama"]
+    attention_family: gqa
+    sparsity_profile: dense
+    supports_thinking: false
+    thinking_modes: []
+    default_kv_policy: recommended_default
+    default_ctx_size: 16384
+    recommended_batch_ubatch: [512, 256]
+  deepseek_moe:
+    display_name: "DeepSeek MoE / MLA"
+    aliases: ["deepseek", "deepseek-r1", "deepseek-v3"]
+    attention_family: mla
+    sparsity_profile: moe_fine_shared
+    supports_thinking: true
+    thinking_modes: ["off", "on"]
+    default_kv_policy: recommended_default
+    default_ctx_size: 32768
+    recommended_batch_ubatch: [512, 256]
+    max_parallel_slots: 2
+  gemma_dense:
+    display_name: "Gemma Dense"
+    aliases: ["gemma4", "gemma3", "gemma2", "gemma"]
+    attention_family: gqa
+    sparsity_profile: dense
+    supports_thinking: false
+    thinking_modes: []
+    default_kv_policy: recommended_default
+    default_ctx_size: 16384
+    recommended_batch_ubatch: [512, 256]
+  lfm_moe:
+    display_name: "Liquid LFM MoE / Hybrid"
+    aliases: ["lfm2moe", "lfm2.5", "lfm2", "lfm"]
+    attention_family: hybrid_linear
+    sparsity_profile: moe_fine_shared
+    supports_thinking: true
+    thinking_modes: ["off", "on"]
+    default_kv_policy: recommended_default
+    default_ctx_size: 32768
+    recommended_batch_ubatch: [512, 256]
+    max_parallel_slots: 2
+  default_dense:
+    display_name: "Generic Dense Backbone"
+    aliases: []
+    attention_family: gqa
+    sparsity_profile: dense
+    supports_thinking: false
+    thinking_modes: []
+    default_kv_policy: recommended_default
+    default_ctx_size: 16384
+    recommended_batch_ubatch: [512, 256]
+  default_moe:
+    display_name: "Generic MoE Backbone"
+    aliases: []
+    attention_family: gqa
+    sparsity_profile: moe_fine_shared
+    supports_thinking: false
+    thinking_modes: []
+    default_kv_policy: recommended_default
+    default_ctx_size: 16384
+    recommended_batch_ubatch: [512, 256]
+    max_parallel_slots: 2

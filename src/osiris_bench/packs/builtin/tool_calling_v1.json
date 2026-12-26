@@ -1,0 +1,93 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "tool_calling_v1",
+  "version": "1.0.0",
+  "modality": "text",
+  "covers_capabilities": [
+    "tool_calling",
+    "constraint_adherence"
+  ],
+  "probes": [
+    {
+      "probe_id": "tool_disambig_benchmark",
+      "description": "Pick the read-only dry-run tool over mutating promotion tool.",
+      "covers_capabilities": [
+        "tool_calling",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Select the single best tool and exact typed arguments."
+          },
+          {
+            "role": "user",
+            "content": "Run a dry-run benchmark for model 'demo-8b-q4' targeting role 'coding_worker' WITHOUT promoting results."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "promote_model_default",
+              "description": "Promote a verified model config to default.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "model_id": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model_id",
+                  "role"
+                ]
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "run_benchmark_dry_run",
+              "description": "Run a non-promoting dry-run benchmark for a model and role.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "model_id": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model_id",
+                  "role"
+                ]
+              }
+            }
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0.0
+      },
+      "grader": "tool_call_assertion",
+      "rubric": {
+        "tool_name": "run_benchmark_dry_run",
+        "required_args": [
+          "model_id",
+          "role"
+        ],
+        "expected_args": {
+          "model_id": "demo-8b-q4",
+          "role": "coding_worker"
+        }
+      },
+      "rubric_sha256": "b7e3b6818c1d8e0ce79f20ae244d6e85c680487addf3a9aba8e6bfec3072a6ac"
+    }
+  ]
+}
