@@ -26,15 +26,29 @@ osiris init
 # 2. List built-in engines, roles, graders, and probe packs
 osiris list-registry
 
-# 3. Run a benchmark against any OpenAI-compatible endpoint
+# 3. Run a benchmark against the OpenAI API (or any OpenAI-compatible endpoint)
+export OPENAI_API_KEY="sk-..."
 osiris run \
-  --model qwen3-8b \
+  --model gpt-4o-mini \
   --runtime openai_compat \
-  --base-url http://127.0.0.1:8080/v1 \
+  --base-url https://api.openai.com/v1 \
+  --api-key-env OPENAI_API_KEY \
   --role router_triage \
   --mode remote
 
-# 4. Run with strict applied-config conformance against a local llama.cpp HTTP server (/props + /slots)
+# 4. Run against Claude Code CLI (v0.2 — preserves OAuth auth with --safe-mode isolation)
+osiris run \
+  --model sonnet \
+  --runtime claude_cli \
+  --role router_triage \
+  --mode remote \
+  --effort medium \
+  --max-budget-usd 0.25
+
+# Optional API-key-only CI isolation for Claude Code CLI:
+#   add --bare (disables OAuth/keychain; requires ANTHROPIC_API_KEY)
+
+# 5. Run with strict applied-config conformance against a local llama.cpp HTTP server (/props + /slots)
 osiris run \
   --model qwen3-8b \
   --runtime llama_server \
@@ -46,12 +60,22 @@ osiris run \
   --cache-type-v q4_0 \
   --flash-attn
 
-# 5. Re-verify any receipt bundle offline
+# 6. Re-verify any receipt bundle offline
 osiris verify runs/<run-id>
 
-# 6. Build and open the interactive HTML explorer
+# 7. Build and open the interactive HTML explorer
 osiris report --open
 ```
+
+## CLI Harness Adapters (v0.2)
+
+| Runtime ID | CLI | Status | Notes |
+|---|---|---|---|
+| `claude_cli` | `claude -p --output-format json` | Built-in (`v0.2.0`) | Uses `--safe-mode --strict-mcp-config --no-session-persistence --permission-prompts none --tools ""` by default (preserves OAuth). Emits `OBSERVED_UNVERIFIED_RUNTIME` with `cost_usd`, `api_duration_ms`, and `harness_meta`. |
+| `codex_cli` | `codex exec` | Planned (`v0.2.1`) | Builds on shared `BaseCliAgentAdapter`. |
+| `agy_cli` | `agy -p --output-format json` | Planned (`v0.2.2`) | Builds on shared `BaseCliAgentAdapter`. |
+
+> **Opt-in live smoke test (incurs API / subscription usage):** `osiris run --model sonnet --runtime claude_cli --role router_triage --mode remote --warmups 0 --repetitions 1 --max-budget-usd 0.25`
 
 ## Built-in Public Probe Packs
 

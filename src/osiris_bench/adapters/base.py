@@ -21,6 +21,9 @@ class InferenceResult:
     decode_tps: float | None = None
     error: str | None = None
     raw_usage: dict[str, Any] = field(default_factory=dict)
+    cost_usd: float | None = None
+    api_duration_ms: float | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -35,6 +38,9 @@ class InferenceResult:
             "decode_tps": self.decode_tps,
             "error": self.error,
             "raw_usage": self.raw_usage,
+            "cost_usd": self.cost_usd,
+            "api_duration_ms": self.api_duration_ms,
+            "metadata": self.metadata,
         }
 
 
@@ -42,6 +48,7 @@ class BaseRuntimeAdapter:
     """Abstract base for HTTP and plugin runtime adapters."""
 
     adapter_id: str = "base"
+    runtime_kind: str = "runtime"
     supports_applied_config_probe: bool = False
 
     def __init__(

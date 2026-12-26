@@ -40,12 +40,21 @@ class OsirisPipeline:
         model_id: str,
         api_key: str | None = None,
         api_key_env: str = "OPENAI_API_KEY",
+        adapter_options: dict[str, Any] | None = None,
     ) -> Any:
         adapters = discover_runtime_adapters()
         cls = adapters.get(runtime_id)
         if cls is None:
             raise ValueError(f"Unknown runtime_id {runtime_id!r}. Available: {sorted(adapters)}")
-        return cls(base_url=base_url, model=model_id, api_key=api_key, api_key_env=api_key_env)
+        kwargs: dict[str, Any] = {
+            "base_url": base_url,
+            "model": model_id,
+            "api_key": api_key,
+            "api_key_env": api_key_env,
+        }
+        if adapter_options:
+            kwargs.update({k: v for k, v in adapter_options.items() if v is not None})
+        return cls(**kwargs)
 
     def preflight(
         self,
@@ -60,6 +69,7 @@ class OsirisPipeline:
         warmups: int = 1,
         repetitions: int = 1,
         hardware: dict[str, Any] | None = None,
+        api_key_env: str = "OPENAI_API_KEY",
     ) -> dict[str, Any]:
         hw = hardware or detect_hardware()
         resolved = self.resolver.resolve(
@@ -83,6 +93,7 @@ class OsirisPipeline:
                 warmups=warmups,
                 repetitions=repetitions,
                 index_store=self.index_store,
+                api_key_env=api_key_env,
             )
         )
         dossier["resolved_config"] = resolved.to_dict()
@@ -104,6 +115,7 @@ class OsirisPipeline:
         repetitions: int = 1,
         hardware: dict[str, Any] | None = None,
         adapter: Any | None = None,
+        adapter_options: dict[str, Any] | None = None,
         run_id: str | None = None,
         output_dir: Path | None = None,
     ) -> dict[str, Any]:
@@ -119,6 +131,7 @@ class OsirisPipeline:
             warmups=warmups,
             repetitions=repetitions,
             hardware=hardware,
+            api_key_env=api_key_env,
         )
         # Strip transient resolved_config before hashing/persisting so verify matches dossier_sha256.
         resolved_meta = dossier.pop("resolved_config", {})
@@ -131,6 +144,7 @@ class OsirisPipeline:
             model_id=model_id,
             api_key=api_key,
             api_key_env=api_key_env,
+            adapter_options=adapter_options,
         )
         runtime_obs = rt.observe_runtime_config() or {}
         packs = [load_probe_pack(pid) for pid in dossier["probe_pack_ids"]]
@@ -158,6 +172,9 @@ class OsirisPipeline:
                         "total_ms": w_res.total_ms,
                         "prefill_tps": w_res.prefill_tps,
                         "decode_tps": w_res.decode_tps,
+                        "cost_usd": getattr(w_res, "cost_usd", None),
+                        "api_duration_ms": getattr(w_res, "api_duration_ms", None),
+                        "metadata": getattr(w_res, "metadata", {}) or {},
                         "error": w_res.error,
                     }
                 )
@@ -193,6 +210,9 @@ class OsirisPipeline:
                             "total_ms": res.total_ms,
                             "prefill_tps": res.prefill_tps,
                             "decode_tps": res.decode_tps,
+                            "cost_usd": getattr(res, "cost_usd", None),
+                            "api_duration_ms": getattr(res, "api_duration_ms", None),
+                            "metadata": getattr(res, "metadata", {}) or {},
                             "error": res.error,
                         }
                     )

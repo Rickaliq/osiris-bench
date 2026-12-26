@@ -150,6 +150,7 @@ def get_conformance_adapter(adapter_id: str) -> ConformanceAdapterFn:
     if not _CONFORMANCE_ADAPTERS:
         _CONFORMANCE_ADAPTERS["llama_server"] = parse_llama_family_conformance
         _CONFORMANCE_ADAPTERS["openai_compat"] = unverified_conformance_adapter
+        _CONFORMANCE_ADAPTERS["claude_cli"] = unverified_conformance_adapter
         for name, fn in discover_conformance_adapters().items():
             _CONFORMANCE_ADAPTERS.setdefault(name, fn)
     return _CONFORMANCE_ADAPTERS.get(adapter_id, unverified_conformance_adapter)

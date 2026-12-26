@@ -62,7 +62,10 @@ def write_receipt_bundle(
                 "total_ms": row.get("total_ms"),
                 "prefill_tps": row.get("prefill_tps"),
                 "decode_tps": row.get("decode_tps"),
+                "cost_usd": row.get("cost_usd"),
+                "api_duration_ms": row.get("api_duration_ms"),
             },
+            "metadata": row.get("metadata") or {},
         }
         samples.append(sample)
         s_path = quality_dir / f"{safe_id(probe_id)}-r{rep_idx}-{idx}.json"
@@ -79,6 +82,7 @@ def write_receipt_bundle(
         "probe_pack_ids": dossier.get("probe_pack_ids") or [],
         "runtime_obs_summary": {
             "keys": sorted((runtime_obs or {}).keys()),
+            **({"harness_meta": runtime_obs["harness_meta"]} if isinstance((runtime_obs or {}).get("harness_meta"), dict) else {}),
         },
         "samples": samples,
     }

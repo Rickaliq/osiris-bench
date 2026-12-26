@@ -58,6 +58,10 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--runtime", default=None)
         sp.add_argument("--base-url", default=None)
         sp.add_argument("--api-key-env", default="OPENAI_API_KEY")
+        sp.add_argument("--effort", default=None, help="Reasoning effort level for CLI harness adapters (e.g. low, medium, high).")
+        sp.add_argument("--max-budget-usd", type=float, default=None, help="Optional per-request spend ceiling for CLI adapters supporting it.")
+        sp.add_argument("--cli-bin", default=None, help="Override CLI binary path/name for CLI harness adapters.")
+        sp.add_argument("--bare", action="store_true", default=False, help="Use --bare API-key-only isolation mode on CLI adapters (disables OAuth).")
         sp.add_argument("--role", default="router_triage")
         sp.add_argument("--mode", choices=["strict", "remote"], default=None)
         sp.add_argument("--pack", action="append", dest="packs", default=None)
@@ -106,9 +110,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "list-registry":
+        adapters = discover_runtime_adapters()
+        cli_runtimes: dict[str, Any] = {}
+        for name, cls in sorted(adapters.items()):
+            if getattr(cls, "runtime_kind", None) == "cli_harness":
+                try:
+                    inst = cls()
+                    cli_runtimes[name] = {
+                        "cli_bin": getattr(inst, "cli_bin", ""),
+                        "available": bool(inst.resolve_binary()),
+                    }
+                except Exception as exc:
+                    cli_runtimes[name] = {"available": False, "error": str(exc)}
         _print_json(
             {
-                "runtimes": sorted(discover_runtime_adapters().keys()),
+                "runtimes": sorted(adapters.keys()),
+                "cli_runtimes": cli_runtimes,
                 "modalities": sorted(SUPPORTED_MODALITIES),
                 "graders": sorted(SUPPORTED_GRADERS),
                 "roles": sorted(load_roles().keys()),
@@ -122,10 +139,17 @@ def main(argv: list[str] | None = None) -> int:
         defaults = cfg.get("defaults") or {}
         runtime_id = args.runtime or str(defaults.get("runtime") or "openai_compat")
         base_url = args.base_url or str(defaults.get("base_url") or "http://127.0.0.1:8080/v1")
-        mode = args.mode or str(defaults.get("mode") or ("remote" if runtime_id == "openai_compat" else "strict"))
+        default_mode = "remote" if (runtime_id == "openai_compat" or runtime_id.endswith("_cli")) else "strict"
+        mode = args.mode or str(defaults.get("mode") or default_mode)
         runs_dir = args.runs_dir or Path(str(defaults.get("runs_dir") or "runs"))
         index_db = args.index_db or Path(str(defaults.get("index_db") or DEFAULT_INDEX_DB))
         overrides = {**(cfg.get("overrides") or {}), **_build_overrides(args)}
+        adapter_options = {
+            "effort": args.effort,
+            "max_budget_usd": args.max_budget_usd,
+            "cli_bin": args.cli_bin,
+            "bare": True if args.bare else None,
+        }
 
         pipe = OsirisPipeline(runs_dir=runs_dir, index_db_path=index_db)
         if args.command == "preflight":
@@ -139,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
                 probe_pack_ids=args.packs,
                 warmups=args.warmups,
                 repetitions=args.repetitions,
+                api_key_env=args.api_key_env,
             )
             _print_json(dossier)
             return 0 if dossier.get("status") == "PASS" else 2
@@ -154,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             probe_pack_ids=args.packs,
             warmups=args.warmups,
             repetitions=args.repetitions,
+            adapter_options=adapter_options,
             run_id=args.run_id,
             output_dir=args.output_dir,
         )

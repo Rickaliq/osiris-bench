@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from osiris_bench.adapters.openai_compat import is_openai_hosted_url
 from osiris_bench.constants import (
     SCHEMA_PREFLIGHT,
     canonical_sha256,
@@ -31,6 +33,7 @@ class PreflightRequest:
     repetitions: int = 1
     warmups: int = 1
     index_store: Any | None = None
+    api_key_env: str = "OPENAI_API_KEY"
 
 
 def _issue(axis: str, code: str, message: str, *, severity: str = "block") -> dict[str, Any]:
@@ -56,12 +59,26 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
     # Axis 1: Hardware & runtime identity
     hw = req.hardware or detect_hardware()
     hw_sig = str(hw.get("hardware_signature") or "unknown")
-    if req.mode == "strict" and req.runtime_id == "openai_compat":
+    if req.mode == "strict" and (req.runtime_id == "openai_compat" or req.runtime_id.endswith("_cli")):
         blockers.append(
             _issue(
                 "identity",
                 "strict_requires_conformance_runtime",
                 "strict mode requires a runtime exposing applied-config metadata (e.g. llama_server) or use --mode remote",
+            )
+        )
+    if (
+        req.runtime_id == "openai_compat"
+        and is_openai_hosted_url(req.base_url)
+        and req.api_key_env
+        and not os.environ.get(req.api_key_env)
+    ):
+        warnings.append(
+            _issue(
+                "identity",
+                "missing_api_key_env",
+                f"Environment variable {req.api_key_env!r} is not set for hosted OpenAI API endpoint",
+                severity="warn",
             )
         )
     axes["identity"] = {

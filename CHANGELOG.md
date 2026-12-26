@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to `osiris-bench` are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0] - 2026-12-25
+
+### Added
+- **Shared CLI harness base (`src/osiris_bench/adapters/cli_agent.py`):** Introduced `BaseCliAgentAdapter` and OpenAI-payload translation helpers (`translate_openai_payload`, `build_tool_call_schema`, `normalize_tool_calls_from_json`) to run all existing probe packs against non-interactive agent CLIs without mutating frozen rubrics. Planned follow-ons: `codex_cli` (`v0.2.1`) and `agy_cli` (`v0.2.2`).
+- **Claude Code CLI adapter (`src/osiris_bench/adapters/claude_cli.py`):** Built-in `claude_cli` runtime adapter (`osiris_bench.runtimes` entry point) invoking `claude -p --output-format json`.
+  - Defaults to `--safe-mode --strict-mcp-config --no-session-persistence --permission-prompts none --tools ""` to strip user hooks, `CLAUDE.md`, plugins, and MCP servers while preserving OAuth/subscription auth.
+  - Supports opt-in `--bare` for strict API-key-only CI isolation (disables OAuth/keychain).
+  - Never passes `--fallback-model` so unavailable models fail closed honestly.
+  - Translates `system` messages to `--system-prompt`, `response_format` to `--json-schema`, and `tools` to a strict JSON tool-call envelope schema with `--tools ""` (recording `translation_mode: "structured_tool_prompt"`).
+  - Uses `--` before prompt text so prompts starting with `-` are never parsed as flags.
+  - Captures `cost_usd`, `api_duration_ms`, `cli_duration_ms`, `cli_version`, `session_id`, `num_turns`, `model_usage_keys`, and `tps_basis`.
+- **OpenAI API hardening (`src/osiris_bench/adapters/openai_compat.py`, `src/osiris_bench/gates/preflight.py`):**
+  - Added `is_openai_hosted_url()` and automatic `max_tokens` → `max_completion_tokens` translation exclusively for hosted `api.openai.com` `o1`/`o3`/`o4`/`gpt-5` models (leaving `llama_server` and local/proxy servers unchanged).
+  - Preflight emits a non-blocking `missing_api_key_env` warning when targeting `api.openai.com` without the configured API key environment variable set.
+- **Additive harness telemetry & receipt fields (`src/osiris_bench/adapters/base.py`, `src/osiris_bench/receipts/bundle.py`):**
+  - Added optional `cost_usd`, `api_duration_ms`, and `metadata` fields on `InferenceResult` and `quality-samples/*.json` (`normalized_result` / `metadata`), plus `runtime_obs_summary.harness_meta` in `campaign.json` (100% backward-compatible with `v0.1.0` receipts and `osiris verify`).
+- **Extensible pipeline & CLI options (`src/osiris_bench/pipeline.py`, `src/osiris_bench/cli.py`):**
+  - Added `adapter_options: dict[str, Any]` pass-through in `OsirisPipeline._build_adapter` and `run`.
+  - Added `--effort`, `--max-budget-usd`, `--cli-bin`, and `--bare` flags on `osiris preflight` and `osiris run`.
+  - Added `cli_runtimes` binary availability discovery to `osiris list-registry`.
+- **Architecture blueprint (`docs/blueprints/2026-12-25_v0.2-cli-harnesses.md`):** Recorded approved v0.2 design decisions and roadmap.
+- **Mocked CI test suites:**
+  - `tests/test_cli_agent_and_claude.py`: deterministic subprocess tests for `BaseCliAgentAdapter`, `ClaudeCliAdapter`, receipt round-trip, strict-mode blocking, and remediation classification.
+  - `tests/test_openai_compat.py`: local HTTP round-trip and hosted OpenAI API hardening tests.
+- **README updates:** Added OpenAI API quickstart, `claude_cli` quickstart, CLI harness roadmap table, and opt-in live smoke command.
+
+### Changed
+- **Strict-mode guard (`src/osiris_bench/gates/preflight.py`, `src/osiris_bench/cli.py`, `src/osiris_bench/config/schema.py`):** Blocked `*_cli` runtimes in `--mode strict` (requiring `--mode remote` and honest `OBSERVED_UNVERIFIED_RUNTIME` verdicts) and defaulted `*_cli` runtimes to `mode: "remote"`.
+- **Conformance registration (`src/osiris_bench/gates/conformance.py`):** Explicitly mapped `claude_cli` to `unverified_conformance_adapter` so it never fabricates `VERIFIED`.
+- **Version bump:** `0.1.0` → `0.2.0` in `pyproject.toml` and `src/osiris_bench/constants.py`.
+
+### Fixed
+- **Remote & CLI failure classification (`src/osiris_bench/gates/remediation.py`):** Fixed a live smoke-test finding where remote `claude_cli` auth errors (`Not logged in · Please run /login`) and remote accuracy failures were misclassified as `applied_config_conformance` because `mode == "remote"` always leaves conformance `APPLIED_UNVERIFIED`. Now classifies `auth_required`, `cli_not_found`, and `accuracy_below_sla` accurately while keeping strict-mode `APPLIED_UNVERIFIED` classified as `applied_config_conformance`.
+
+## [0.1.0] - 2026-12-25
+
+### Added
+- Initial Apache-2.0 standalone release of `osiris-bench` (`osiris` CLI):
+  - Zero-private-coupling architecture with Python entry-point plugin discovery (`osiris_bench.runtimes`, `osiris_bench.conformance`, `osiris_bench.probe_packs`) and CI leakage guard (`tests/test_no_private_leakage.py`).
+  - Dynamic hardware detection (NVIDIA, AMD, Apple Silicon, CPU/RAM fallback) and zero-dependency GGUF memory estimator.
+  - 5-tier `EffectiveConfigResolver` with per-flag provenance, sanitized architecture priors, and capability-based role specifications (`roles.yaml`).
+  - Built-in `openai_compat` HTTP adapter and `llama_server` `/props` + `/slots` conformance adapter.
+  - 6-axis 0-GPU preflight gate (`--mode strict` | `--mode remote`), 4-check postflight conformance validator (+ optional teardown settle), and deterministic failure classifier / remediation proposer.
+  - Immutable hash-pinned receipt bundles (`preflight_dossier.json`, `campaign.json`, `postflight_verdict.json`, `quality-samples/*.json`), offline `osiris verify`, and rebuildable single-file `osiris.sqlite3` index.
+  - 9 deterministic graders and 6 sanitized public probe packs (`core_json_v1`, `tool_calling_v1`, `long_context_v1`, `abstention_v1`, `capability_cliff_v1`, `code_exec_v1`) pinned by `rubric_sha256`.
+  - Zero-dependency static HTML explorer (`osiris report`), GitHub Actions CI (`ci.yml`, `verify-receipts.yml`), and `docs/` documentation.

@@ -42,12 +42,14 @@ def _load_group(group: str) -> dict[str, Any]:
 
 def discover_runtime_adapters() -> dict[str, type[Any]]:
     """Discover built-in and entry-point RuntimeAdapter classes."""
+    from osiris_bench.adapters.claude_cli import ClaudeCliAdapter
     from osiris_bench.adapters.llama_server import LlamaServerAdapter
     from osiris_bench.adapters.openai_compat import OpenAICompatAdapter
 
     adapters: dict[str, type[Any]] = {
         "openai_compat": OpenAICompatAdapter,
         "llama_server": LlamaServerAdapter,
+        "claude_cli": ClaudeCliAdapter,
     }
     for name, obj in _load_group(RUNTIME_GROUP).items():
         if name not in adapters:

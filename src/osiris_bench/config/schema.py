@@ -29,7 +29,7 @@ def build_default_config(
             "runtime": runtime,
             "base_url": base_url,
             "api_key_env": "OPENAI_API_KEY",
-            "mode": "remote" if runtime == "openai_compat" else "strict",
+            "mode": "remote" if (runtime == "openai_compat" or runtime.endswith("_cli")) else "strict",
             "runs_dir": runs_dir,
             "index_db": index_db,
         },

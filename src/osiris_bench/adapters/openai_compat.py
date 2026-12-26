@@ -6,16 +6,33 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
 from osiris_bench.adapters.base import BaseRuntimeAdapter, InferenceResult
+
+_OPENAI_MAX_COMPLETION_TOKEN_PREFIXES = ("o1", "o3", "o4", "gpt-5")
+
+
+def is_openai_hosted_url(base_url: str) -> bool:
+    """Return True when base_url targets the hosted OpenAI API."""
+    host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+    return host == "api.openai.com" or host.endswith(".api.openai.com")
+
+
+def _needs_max_completion_tokens(base_url: str, model: str) -> bool:
+    if not is_openai_hosted_url(base_url):
+        return False
+    m = str(model or "").strip().lower()
+    return any(m == prefix or m.startswith(f"{prefix}-") for prefix in _OPENAI_MAX_COMPLETION_TOKEN_PREFIXES)
 
 
 class OpenAICompatAdapter(BaseRuntimeAdapter):
     """Zero-dependency HTTP adapter for OpenAI-compatible /v1/chat/completions endpoints."""
 
     adapter_id = "openai_compat"
+    runtime_kind = "api"
     supports_applied_config_probe = False
 
     def __init__(
@@ -93,6 +110,12 @@ class OpenAICompatAdapter(BaseRuntimeAdapter):
         req_body = dict(payload)
         req_body.setdefault("model", self.model)
         req_body["stream"] = False
+        if (
+            "max_tokens" in req_body
+            and "max_completion_tokens" not in req_body
+            and _needs_max_completion_tokens(self.base_url, str(req_body.get("model") or self.model))
+        ):
+            req_body["max_completion_tokens"] = req_body.pop("max_tokens")
         url = self._api_url("/chat/completions")
         t0 = time.perf_counter()
         try:
