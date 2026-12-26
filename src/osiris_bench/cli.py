@@ -12,10 +12,11 @@ from typing import Any
 from osiris_bench.config.schema import DEFAULT_CONFIG_PATH, build_default_config, load_config, write_config
 from osiris_bench.constants import SUPPORTED_GRADERS, SUPPORTED_MODALITIES, __version__
 from osiris_bench.explorer.builder import DEFAULT_HTML_OUT, render_explorer_html
-from osiris_bench.packs.registry import list_probe_packs, load_roles
+from osiris_bench.packs.registry import list_probe_packs, load_roles, load_suites, resolve_suite_packs
 from osiris_bench.pipeline import OsirisPipeline
 from osiris_bench.plugins import discover_runtime_adapters
 from osiris_bench.receipts.verify import verify_receipt_bundle
+from osiris_bench.scoring.calibration import calibrate_runs
 from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore
 
 
@@ -65,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--role", default="router_triage")
         sp.add_argument("--mode", choices=["strict", "remote"], default=None)
         sp.add_argument("--pack", action="append", dest="packs", default=None)
+        sp.add_argument("--suite", default=None, help="Named pack suite from suites.yaml (smoke, core, hard, frontier, full_v2).")
+        sp.add_argument("--tier", action="append", dest="tiers", default=None, help="Select all packs matching target tier(s) (e.g. T1, T2, T3).")
+        sp.add_argument("--enforce-schema", choices=["off", "auto"], default="off", help="Inject rubric.schema as input.response_format when missing.")
         sp.add_argument("--warmups", type=int, default=1)
         sp.add_argument("--repetitions", type=int, default=1)
         sp.add_argument("--ctx-size", type=int, default=None)
@@ -107,6 +111,15 @@ def main(argv: list[str] | None = None) -> int:
     p_rep.add_argument("--output", type=Path, default=DEFAULT_HTML_OUT)
     p_rep.add_argument("--open", action="store_true", dest="open_browser")
 
+    p_cal = sub.add_parser("calibrate", help="Compute empirical probe discrimination and effort stats from indexed runs.")
+    p_cal.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
+    p_cal.add_argument("--output", type=Path, default=None, help="Optional path to write calibration.json sidecar.")
+
+    p_cmp = sub.add_parser("compare", help="Compare runs sharing the exact same pack_set_hash with 95%% Wilson CIs.")
+    p_cmp.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
+    p_cmp.add_argument("--pack-set-hash", default=None)
+    p_cmp.add_argument("--exclude-failed", action="store_true", default=False)
+
     args = parser.parse_args(argv)
 
     if args.command == "init":
@@ -141,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
             }
             for rid, raw in sorted(roles.items())
         }
+        suites_cfg = load_suites()
         _print_json(
             {
                 "runtimes": sorted(adapters.keys()),
@@ -149,6 +163,9 @@ def main(argv: list[str] | None = None) -> int:
                 "graders": sorted(SUPPORTED_GRADERS),
                 "roles": sorted(roles.keys()),
                 "role_details": role_details,
+                "tiers": suites_cfg.get("tiers") or {},
+                "capability_axes": suites_cfg.get("capability_axes") or {},
+                "suites": suites_cfg.get("suites") or {},
                 "probe_packs": list_probe_packs(),
             }
         )
@@ -171,6 +188,13 @@ def main(argv: list[str] | None = None) -> int:
             "bare": True if args.bare else None,
         }
 
+        selected_packs = list(args.packs or [])
+        if args.suite or args.tiers:
+            for pid in resolve_suite_packs(suite_id=args.suite, tiers=args.tiers):
+                if pid not in selected_packs:
+                    selected_packs.append(pid)
+        effective_packs = selected_packs or None
+
         pipe = OsirisPipeline(runs_dir=runs_dir, index_db_path=index_db)
         if args.command == "preflight":
             dossier = pipe.preflight(
@@ -180,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
                 mode=mode,
                 base_url=base_url,
                 overrides=overrides,
-                probe_pack_ids=args.packs,
+                probe_pack_ids=effective_packs,
                 warmups=args.warmups,
                 repetitions=args.repetitions,
                 api_key_env=args.api_key_env,
@@ -196,10 +220,11 @@ def main(argv: list[str] | None = None) -> int:
             base_url=base_url,
             api_key_env=args.api_key_env,
             overrides=overrides,
-            probe_pack_ids=args.packs,
+            probe_pack_ids=effective_packs,
             warmups=args.warmups,
             repetitions=args.repetitions,
             adapter_options=adapter_options,
+            enforce_schema=args.enforce_schema,
             run_id=args.run_id,
             output_dir=args.output_dir,
         )
@@ -232,6 +257,24 @@ def main(argv: list[str] | None = None) -> int:
         if args.open_browser:
             webbrowser.open(out.as_uri())
         _print_json({"ok": True, "report_path": str(out)})
+        return 0
+
+    if args.command == "calibrate":
+        store = IndexStore(args.index_db)
+        report = calibrate_runs(store.list_runs())
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        _print_json(report)
+        return 0
+
+    if args.command == "compare":
+        store = IndexStore(args.index_db)
+        cmp_res = store.compare_runs(
+            pack_set_hash=args.pack_set_hash,
+            include_failed=not bool(args.exclude_failed),
+        )
+        _print_json(cmp_res)
         return 0
 
     return 1
