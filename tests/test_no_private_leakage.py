@@ -15,6 +15,13 @@ BANNED_PATTERNS = (
     "0-thoth",
     "0-harness",
     "0-stacks",
+    "0-mega",
+    "0-brain",
+    "0-vault",
+    "0-forge",
+    "0-consulting",
+    "0-gaming",
+    "0-system",
     ":18380",
     ":18381",
     ":18181",
@@ -23,20 +30,37 @@ BANNED_PATTERNS = (
     "amonra",
 )
 
-SCAN_DIRS = ("src", ".github")
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    "runs",
+    ".osiris",
+    "dist",
+    "build",
+    "node_modules",
+}
+SKIP_FILES = {"tests/test_no_private_leakage.py", "AGENTS.md", "contracts.yaml"}
 
 
 def test_no_private_tokens_in_public_source() -> None:
     violations: list[str] = []
-    for rel in SCAN_DIRS:
-        root = REPO_ROOT / rel
-        if not root.is_dir():
+    for path in sorted(REPO_ROOT.rglob("*")):
+        if not path.is_file():
             continue
-        for path in sorted(root.rglob("*")):
-            if not path.is_file() or "__pycache__" in path.parts:
-                continue
-            text = path.read_text(encoding="utf-8", errors="ignore").lower()
-            for pat in BANNED_PATTERNS:
-                if pat in text:
-                    violations.append(f"{path.relative_to(REPO_ROOT)} contains {pat!r}")
+        rel_parts = path.relative_to(REPO_ROOT).parts
+        if any(part in SKIP_DIRS for part in rel_parts):
+            continue
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        if rel in SKIP_FILES:
+            continue
+        if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".sqlite3", ".whl", ".pyc"}:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore").lower()
+        for pat in BANNED_PATTERNS:
+            if pat in text:
+                violations.append(f"{rel} contains {pat!r}")
     assert not violations, "Private leakage detected:\n" + "\n".join(violations)
