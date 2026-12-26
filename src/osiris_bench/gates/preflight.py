@@ -9,9 +9,13 @@ from typing import Any
 from osiris_bench.adapters.openai_compat import is_openai_hosted_url
 from osiris_bench.constants import (
     DROP_VALUE,
+    EVAL_LAYERS,
     SCHEMA_PREFLIGHT,
+    TOOL_PROTOCOLS,
+    TOOL_SURFACES,
     canonical_sha256,
     compute_settings_hash,
+    normalize_eval_axis,
     sanitize_public_value,
     utc_now,
 )
@@ -88,6 +92,13 @@ class PreflightRequest:
     api_key_env: str = "OPENAI_API_KEY"
     resolved_config: dict[str, Any] | None = None
     runtime_managed_fit: bool = False
+    eval_layer: str | None = None
+    tool_surface: str | None = None
+    tool_protocol: str | None = None
+    harness_id: str | None = None
+    harness_version: str | None = None
+    isolation_mode: str | None = None
+    layer_preset: str | None = None
 
 
 def _issue(axis: str, code: str, message: str, *, severity: str = "block") -> dict[str, Any]:
@@ -108,6 +119,24 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
         blockers.append(_issue("selection", "missing_runtime", "runtime_id is required"))
     if req.mode not in {"strict", "remote"}:
         blockers.append(_issue("selection", "invalid_mode", f"mode must be 'strict' or 'remote', got {req.mode!r}"))
+    eval_ctx: dict[str, Any] = {}
+    try:
+        eval_ctx["eval_layer"] = normalize_eval_axis(req.eval_layer, EVAL_LAYERS, "eval_layer", default="unspecified")
+        eval_ctx["tool_surface"] = normalize_eval_axis(req.tool_surface, TOOL_SURFACES, "tool_surface", default="unspecified")
+        eval_ctx["tool_protocol"] = normalize_eval_axis(req.tool_protocol, TOOL_PROTOCOLS, "tool_protocol", default="unspecified")
+    except ValueError as exc:
+        sel_ok = False
+        blockers.append(_issue("selection", "invalid_eval_context", str(exc)))
+    if req.harness_id is not None:
+        eval_ctx["harness_id"] = str(req.harness_id).strip() or "none"
+    elif eval_ctx.get("eval_layer") == "bare_model":
+        eval_ctx["harness_id"] = "none"
+    if req.harness_version:
+        eval_ctx["harness_version"] = str(req.harness_version).strip()
+    if req.isolation_mode:
+        eval_ctx["isolation_mode"] = str(req.isolation_mode).strip()
+    if req.layer_preset:
+        eval_ctx["layer_preset"] = str(req.layer_preset).strip()
     axes["selection"] = {"status": "PASS" if sel_ok else "BLOCK"}
 
     # Axis 1: Hardware & runtime identity
@@ -252,6 +281,7 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
             "hardware_signature": hw_sig,
             "settings": dict(req.settings),
             "settings_hash": settings_hash,
+            **({"eval_context": eval_ctx} if eval_ctx else {}),
         },
         "role_spec": role_spec,
         "probe_pack_ids": [p["pack_id"] for p in loaded_packs],

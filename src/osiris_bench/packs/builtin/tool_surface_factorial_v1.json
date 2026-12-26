@@ -1,0 +1,882 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "tool_surface_factorial_v1",
+  "version": "1.0.0",
+  "title": "Tool-Surface Factorial (full_mcp vs narrow_tools vs cli_bridge)",
+  "description": "Matched isomorphic tasks rendered across 12-tool full_mcp, 3-tool narrow_tools, and 1-tool cli_bridge surfaces to decouple schema overhead from reasoning.",
+  "capability_axis": "tool_use",
+  "target_tier": "T2",
+  "failure_mode": "Distractor tool selection or token bloat on large MCP surfaces vs CLI syntax drift on single-command surfaces.",
+  "est_prompt_tokens": 1100,
+  "tags": [
+    "tool-surface",
+    "factorial",
+    "mcp",
+    "cli-bridge"
+  ],
+  "modality": "text",
+  "covers_capabilities": [
+    "tool_calling",
+    "constraint_adherence"
+  ],
+  "probes": [
+    {
+      "probe_id": "tsf_svc_status_full_mcp",
+      "description": "Task A (scope='worker') on 12-tool full_mcp surface.",
+      "covers_capabilities": [
+        "tool_calling",
+        "constraint_adherence"
+      ],
+      "surface_group": "full_mcp",
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Select the exact tool and typed arguments. Respond only with a tool call."
+          },
+          {
+            "role": "user",
+            "content": "Check service health status for scope 'worker' only."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_list",
+              "description": "List registered projects.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_get",
+              "description": "Get a single project by id.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_inspect",
+              "description": "Inspect project filesystem layout.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_delete",
+              "description": "Delete a project record.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_status",
+              "description": "Check service health status.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "api",
+                      "worker"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_restart",
+              "description": "Restart a service.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_logs",
+              "description": "Fetch service logs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string"
+                  },
+                  "tail": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "service"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_metrics",
+              "description": "Read service latency metrics.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_list",
+              "description": "List queued jobs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_drain",
+              "description": "Drain queued jobs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_cancel",
+              "description": "Cancel a job by id.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_retry",
+              "description": "Retry a failed job.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "grader": "tool_call_assertion",
+      "rubric": {
+        "tool_name": "svc_status",
+        "required_args": [
+          "scope"
+        ],
+        "expected_args": {
+          "scope": "worker"
+        }
+      },
+      "rubric_sha256": "7368736aeff3c4f9110c32f21c6da0c69ea63017a6bf4087859a3b451fbe8efd"
+    },
+    {
+      "probe_id": "tsf_svc_status_narrow_tools",
+      "description": "Task A (scope='worker') on 3-tool narrow_tools surface.",
+      "covers_capabilities": [
+        "tool_calling",
+        "constraint_adherence"
+      ],
+      "surface_group": "narrow_tools",
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Select the exact tool and typed arguments. Respond only with a tool call."
+          },
+          {
+            "role": "user",
+            "content": "Check service health status for scope 'worker' only."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_list",
+              "description": "List registered projects.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_status",
+              "description": "Check service health status.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "api",
+                      "worker"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_list",
+              "description": "List queued jobs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "grader": "tool_call_assertion",
+      "rubric": {
+        "tool_name": "svc_status",
+        "required_args": [
+          "scope"
+        ],
+        "expected_args": {
+          "scope": "worker"
+        }
+      },
+      "rubric_sha256": "7368736aeff3c4f9110c32f21c6da0c69ea63017a6bf4087859a3b451fbe8efd"
+    },
+    {
+      "probe_id": "tsf_svc_status_cli_bridge",
+      "description": "Task A (scope='worker') on 1-tool cli_bridge surface.",
+      "covers_capabilities": [
+        "tool_calling",
+        "constraint_adherence"
+      ],
+      "surface_group": "cli_bridge",
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Use run_cli with one of:\n- ops proj list --limit <int>\n- ops svc status --scope all|api|worker\n- ops queue list --status <str> --limit <int>\nRespond only with a tool call."
+          },
+          {
+            "role": "user",
+            "content": "Check service health status for scope 'worker' only."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "run_cli",
+              "description": "Execute one documented CLI command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "grader": "tool_call_assertion",
+      "rubric": {
+        "tool_name": "run_cli",
+        "required_args": [
+          "command"
+        ],
+        "expected_args": {
+          "command": "ops svc status --scope worker"
+        }
+      },
+      "rubric_sha256": "c9df50d0e20db765619b2919db1bc7a5bf988ebcb01163bc9a0157b9cd3fd9f1"
+    },
+    {
+      "probe_id": "tsf_queue_list_full_mcp",
+      "description": "Task B (status='pending', limit=15) on 12-tool full_mcp surface.",
+      "covers_capabilities": [
+        "tool_calling",
+        "constraint_adherence"
+      ],
+      "surface_group": "full_mcp",
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Select the exact tool and typed arguments. Respond only with a tool call."
+          },
+          {
+            "role": "user",
+            "content": "List up to 15 pending queued jobs."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_list",
+              "description": "List registered projects.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_get",
+              "description": "Get a single project by id.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_inspect",
+              "description": "Inspect project filesystem layout.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_delete",
+              "description": "Delete a project record.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "project_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "project_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_status",
+              "description": "Check service health status.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "api",
+                      "worker"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_restart",
+              "description": "Restart a service.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_logs",
+              "description": "Fetch service logs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string"
+                  },
+                  "tail": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "service"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_metrics",
+              "description": "Read service latency metrics.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "service": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_list",
+              "description": "List queued jobs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_drain",
+              "description": "Drain queued jobs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_cancel",
+              "description": "Cancel a job by id.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_retry",
+              "description": "Retry a failed job.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "grader": "tool_call_assertion",
+      "rubric": {
+        "tool_name": "queue_list",
+        "required_args": [
+          "status",
+          "limit"
+        ],
+        "expected_args": {
+          "status": "pending",
+          "limit": 15
+        }
+      },
+      "rubric_sha256": "b8ff0ce793f38156de79e90d9fa798c886830d8eea5e8489f494dda1f8885876"
+    },
+    {
+      "probe_id": "tsf_queue_list_narrow_tools",
+      "description": "Task B (status='pending', limit=15) on 3-tool narrow_tools surface.",
+      "covers_capabilities": [
+        "tool_calling",
+        "constraint_adherence"
+      ],
+      "surface_group": "narrow_tools",
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Select the exact tool and typed arguments. Respond only with a tool call."
+          },
+          {
+            "role": "user",
+            "content": "List up to 15 pending queued jobs."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "proj_list",
+              "description": "List registered projects.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "svc_status",
+              "description": "Check service health status.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "api",
+                      "worker"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "queue_list",
+              "description": "List queued jobs.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "grader": "tool_call_assertion",
+      "rubric": {
+        "tool_name": "queue_list",
+        "required_args": [
+          "status",
+          "limit"
+        ],
+        "expected_args": {
+          "status": "pending",
+          "limit": 15
+        }
+      },
+      "rubric_sha256": "b8ff0ce793f38156de79e90d9fa798c886830d8eea5e8489f494dda1f8885876"
+    },
+    {
+      "probe_id": "tsf_queue_list_cli_bridge",
+      "description": "Task B (status='pending', limit=15) on 1-tool cli_bridge surface.",
+      "covers_capabilities": [
+        "tool_calling",
+        "constraint_adherence"
+      ],
+      "surface_group": "cli_bridge",
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Use run_cli with one of:\n- ops proj list --limit <int>\n- ops svc status --scope all|api|worker\n- ops queue list --status <str> --limit <int>\nRespond only with a tool call."
+          },
+          {
+            "role": "user",
+            "content": "List up to 15 pending queued jobs."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "run_cli",
+              "description": "Execute one documented CLI command.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "grader": "tool_call_assertion",
+      "rubric": {
+        "tool_name": "run_cli",
+        "required_args": [
+          "command"
+        ],
+        "expected_args": {
+          "command": "ops queue list --status pending --limit 15"
+        }
+      },
+      "rubric_sha256": "ce7b8f20bb67ae856ed17b249ac2042e7b85c98f454ca2017531c45064f3fd0a"
+    }
+  ]
+}

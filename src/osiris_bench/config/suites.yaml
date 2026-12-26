@@ -86,3 +86,13 @@ suites:
     packs:
       - tool_use_v2
       - mcp_tool_calling_v1
+
+  harness:
+    description: "Bounded multi-turn harness resilience suite (isolated from bare-model T0-T3 packs)."
+    packs:
+      - harness_resilience_v1
+
+  surface_factorial:
+    description: "Matched isomorphic 3-surface tool comparison (full_mcp vs narrow_tools vs cli_bridge)."
+    packs:
+      - tool_surface_factorial_v1

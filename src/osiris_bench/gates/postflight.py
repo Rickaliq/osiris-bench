@@ -130,6 +130,27 @@ def _check_teardown_settle(teardown: dict[str, Any] | None) -> dict[str, Any]:
     return {"status": "VERIFIED", "errors": []}
 
 
+def _check_layer_isolation(
+    target: dict[str, Any],
+    runtime_obs: dict[str, Any],
+) -> dict[str, Any]:
+    eval_ctx = target.get("eval_context") if isinstance(target.get("eval_context"), dict) else {}
+    declared_layer = str(eval_ctx.get("eval_layer") or "").strip().lower()
+    errors: list[str] = []
+    if declared_layer == "bare_model":
+        hm = runtime_obs.get("harness_meta") if isinstance(runtime_obs.get("harness_meta"), dict) else {}
+        obs_kind = str(hm.get("runtime_kind") or runtime_obs.get("runtime_kind") or "").strip().lower()
+        if obs_kind == "cli_harness":
+            errors.append("eval_layer='bare_model' cannot run on a cli_harness runtime; use 'prompt_wrapped' or 'agent_harness'")
+        obs_preset = str(runtime_obs.get("layer_preset") or hm.get("layer_preset") or "").strip().lower()
+        if obs_preset and obs_preset not in {"benchmark_raw", "raw", "none"}:
+            errors.append(f"eval_layer='bare_model' violated: observed layer_preset={obs_preset!r}")
+        active_layers = runtime_obs.get("layers_active")
+        if isinstance(active_layers, (list, tuple)) and len(active_layers) > 0:
+            errors.append(f"eval_layer='bare_model' violated: active middleware layers={list(active_layers)}")
+    return {"status": "FAILED" if errors else "VERIFIED", "declared_eval_layer": declared_layer or "unspecified", "errors": errors}
+
+
 def verify_postflight(
     *,
     dossier: dict[str, Any],
@@ -150,14 +171,16 @@ def verify_postflight(
     c3, fpa, rca = _check_first_pass_grading(role_spec, probe_results)
     c4 = _check_repetition_stability(role_spec, probe_results)
     c5 = _check_teardown_settle(teardown)
+    c6 = _check_layer_isolation(target, runtime_obs or {})
+    harness_lift = round(rca - fpa, 4) if (isinstance(fpa, float) and isinstance(rca, float)) else None
 
     reasons: list[str] = []
-    for chk in (c1, c3, c4, c5):
+    for chk in (c1, c3, c4, c5, c6):
         reasons.extend(chk.get("errors") or [])
     if mode != "remote" or c2.get("status") == "FAILED":
         reasons.extend(c2.get("mismatches") or [])
 
-    if "FAILED" in {c1["status"], c3["status"], c4["status"], c5["status"]} or c2["status"] == "FAILED":
+    if "FAILED" in {c1["status"], c3["status"], c4["status"], c5["status"], c6["status"]} or c2["status"] == "FAILED":
         verdict = "FAILED"
         promotion_eligible = False
     elif mode == "remote" and c2["status"] == "APPLIED_UNVERIFIED":
@@ -167,8 +190,10 @@ def verify_postflight(
         verdict = "APPLIED_UNVERIFIED"
         promotion_eligible = False
     else:
+        eval_ctx = target.get("eval_context") if isinstance(target.get("eval_context"), dict) else {}
+        declared_layer = str(eval_ctx.get("eval_layer") or "unspecified").strip().lower()
         verdict = "VERIFIED"
-        promotion_eligible = True
+        promotion_eligible = declared_layer in {"bare_model", "unspecified", ""}
 
     return {
         "schema_version": SCHEMA_POSTFLIGHT,
@@ -180,12 +205,14 @@ def verify_postflight(
         "promotion_eligible": promotion_eligible,
         "first_pass_accuracy": fpa,
         "recovered_accuracy": rca,
+        "harness_lift": harness_lift,
         "checks": {
             "telemetry_integrity": c1,
             "applied_config_conformance": c2,
             "first_pass_grading": c3,
             "repetition_stability": c4,
             "teardown_settle": c5,
+            "layer_isolation": c6,
         },
         "reasons": reasons,
     }

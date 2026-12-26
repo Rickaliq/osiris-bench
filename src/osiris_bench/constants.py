@@ -18,6 +18,50 @@ SCHEMA_QUALITY_SAMPLE = "osiris-quality-sample/v1"
 SCHEMA_PROBE_PACK = "osiris-probe-pack/v1"
 SCHEMA_ROLE_SPEC = "osiris-role-requirement/v1"
 SCHEMA_CONFIG = "osiris-config/v1"
+SCHEMA_TOOL_LOOP = "osiris-tool-loop/v1"
+SCHEMA_ABLATION = "osiris-ablation/v1"
+
+EVAL_LAYERS: frozenset[str] = frozenset(
+    {
+        "bare_model",
+        "prompt_wrapped",
+        "simple_tools",
+        "hooked_runtime",
+        "agent_harness",
+        "unspecified",
+    }
+)
+
+TOOL_SURFACES: frozenset[str] = frozenset(
+    {
+        "none",
+        "single_cli",
+        "narrow_tools",
+        "full_mcp",
+        "custom",
+        "unspecified",
+    }
+)
+
+TOOL_PROTOCOLS: frozenset[str] = frozenset(
+    {
+        "none",
+        "native_tool_call",
+        "prompt_emulated_tool_call",
+        "live_tool_loop",
+        "unspecified",
+    }
+)
+
+
+def normalize_eval_axis(value: str | None, allowed: frozenset[str], axis_name: str, default: str = "unspecified") -> str:
+    """Validate and normalize a layer/surface/protocol axis identifier fail-closed."""
+    cleaned = str(value or "").strip().lower()
+    if not cleaned:
+        return default
+    if cleaned not in allowed:
+        raise ValueError(f"Invalid {axis_name} {value!r}. Expected one of {sorted(allowed)}")
+    return cleaned
 
 SUPPORTED_MODALITIES: frozenset[str] = frozenset({"text", "image", "audio", "embedding"})
 

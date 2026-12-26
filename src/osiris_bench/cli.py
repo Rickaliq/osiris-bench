@@ -24,6 +24,37 @@ def _print_json(obj: Any) -> None:
     print(json.dumps(obj, indent=2))
 
 
+def _parse_kv_options(pairs: list[str] | None) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for item in pairs or []:
+        if "=" not in item:
+            raise ValueError(f"Expected key=value option, got {item!r}")
+        k, v = item.split("=", 1)
+        key = k.strip()
+        val_s = v.strip()
+        if not key:
+            raise ValueError(f"Empty key in option {item!r}")
+        if val_s.lower() == "true":
+            out[key] = True
+        elif val_s.lower() == "false":
+            out[key] = False
+        else:
+            out[key] = val_s
+    return out
+
+
+def _parse_condition_spec(raw: str) -> dict[str, Any]:
+    """Parse 'label:eval_layer=bare_model,layer_preset=benchmark_raw' into a condition dict."""
+    if ":" in raw:
+        label, rest = raw.split(":", 1)
+    else:
+        label, rest = raw, ""
+    cond: dict[str, Any] = {"label": label.strip()}
+    if rest.strip():
+        cond.update(_parse_kv_options([p.strip() for p in rest.split(",") if p.strip()]))
+    return cond
+
+
 def _build_overrides(args: argparse.Namespace) -> dict[str, Any]:
     overrides: dict[str, Any] = {}
     for attr in ("ctx_size", "batch_size", "ubatch_size", "cache_type_k", "cache_type_v", "parallel", "n_gpu_layers"):
@@ -69,6 +100,12 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--suite", default=None, help="Named pack suite from suites.yaml (smoke, core, hard, frontier, full_v2).")
         sp.add_argument("--tier", action="append", dest="tiers", default=None, help="Select all packs matching target tier(s) (e.g. T1, T2, T3).")
         sp.add_argument("--enforce-schema", choices=["off", "auto"], default="off", help="Inject rubric.schema as input.response_format when missing.")
+        sp.add_argument("--eval-layer", default=None, help="Evaluation layer (bare_model, prompt_wrapped, simple_tools, hooked_runtime, agent_harness).")
+        sp.add_argument("--tool-surface", default=None, help="Tool surface (none, single_cli, narrow_tools, full_mcp, custom).")
+        sp.add_argument("--tool-protocol", default=None, help="Tool protocol (none, native_tool_call, prompt_emulated_tool_call, live_tool_loop).")
+        sp.add_argument("--harness-id", default=None, help="Harness identifier (e.g. none, claude_cli, hook_bridge).")
+        sp.add_argument("--layer-preset", default=None, help="Optional middleware/gateway layer preset passed to adapter.")
+        sp.add_argument("--adapter-option", action="append", dest="adapter_options", default=None, help="Extra runtime adapter key=value option (repeatable).")
         sp.add_argument("--warmups", type=int, default=1)
         sp.add_argument("--repetitions", type=int, default=1)
         sp.add_argument("--ctx-size", type=int, default=None)
@@ -92,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     p_match = sub.add_parser("match-role", help="Find highest-ranked VERIFIED run matching a role.")
     p_match.add_argument("--role", required=True)
     p_match.add_argument("--hardware-signature", default=None)
+    p_match.add_argument("--eval-layer", default="bare_model", help="Filter by eval_layer (default: bare_model; pass 'any' to inspect all).")
+    p_match.add_argument("--allow-legacy-unspecified", action="store_true", default=False, help="Include pre-v0.4 unspecified runs when matching bare_model.")
     p_match.add_argument(
         "--include-observed",
         action="store_true",
@@ -115,10 +154,32 @@ def main(argv: list[str] | None = None) -> int:
     p_cal.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
     p_cal.add_argument("--output", type=Path, default=None, help="Optional path to write calibration.json sidecar.")
 
-    p_cmp = sub.add_parser("compare", help="Compare runs sharing the exact same pack_set_hash with 95%% Wilson CIs.")
+    p_cmp = sub.add_parser("compare", help="Compare runs sharing the exact same pack_set_hash and eval layer with 95%% Wilson CIs.")
     p_cmp.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
     p_cmp.add_argument("--pack-set-hash", default=None)
+    p_cmp.add_argument("--eval-layer", default=None, help="Filter to a single eval_layer.")
+    p_cmp.add_argument("--tool-surface", default=None, help="Filter to a single tool_surface.")
+    p_cmp.add_argument("--allow-mixed-layers", action="store_true", default=False, help="Pool different layers together with a confounding warning.")
     p_cmp.add_argument("--exclude-failed", action="store_true", default=False)
+
+    p_abl = sub.add_parser("ablate", help="Run paired controlled ablation across ordered layer conditions on the same model and packs.")
+    p_abl.add_argument("--model", required=True)
+    p_abl.add_argument("--runtime", default="openai_compat")
+    p_abl.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    p_abl.add_argument("--api-key-env", default="OPENAI_API_KEY")
+    p_abl.add_argument("--role", default="router_triage")
+    p_abl.add_argument("--mode", choices=["strict", "remote"], default="remote")
+    p_abl.add_argument("--pack", action="append", dest="packs", default=None)
+    p_abl.add_argument("--suite", default=None)
+    p_abl.add_argument("--tier", action="append", dest="tiers", default=None)
+    p_abl.add_argument("--condition", action="append", dest="conditions", required=True, help="Condition spec: label:k=v,k=v (repeatable; first is baseline).")
+    p_abl.add_argument("--enforce-schema", choices=["off", "auto"], default="off")
+    p_abl.add_argument("--warmups", type=int, default=0)
+    p_abl.add_argument("--repetitions", type=int, default=1)
+    p_abl.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    p_abl.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
+    p_abl.add_argument("--run-prefix", default=None)
+    p_abl.add_argument("--output", type=Path, default=None)
 
     args = parser.parse_args(argv)
 
@@ -186,7 +247,10 @@ def main(argv: list[str] | None = None) -> int:
             "max_budget_usd": args.max_budget_usd,
             "cli_bin": args.cli_bin,
             "bare": True if args.bare else None,
+            **_parse_kv_options(args.adapter_options),
         }
+        if args.layer_preset is not None:
+            adapter_options["layer_preset"] = args.layer_preset
 
         selected_packs = list(args.packs or [])
         if args.suite or args.tiers:
@@ -208,6 +272,12 @@ def main(argv: list[str] | None = None) -> int:
                 warmups=args.warmups,
                 repetitions=args.repetitions,
                 api_key_env=args.api_key_env,
+                adapter_options=adapter_options,
+                eval_layer=args.eval_layer,
+                tool_surface=args.tool_surface,
+                tool_protocol=args.tool_protocol,
+                harness_id=args.harness_id,
+                layer_preset=args.layer_preset,
             )
             _print_json(dossier)
             return 0 if dossier.get("status") == "PASS" else 2
@@ -225,6 +295,11 @@ def main(argv: list[str] | None = None) -> int:
             repetitions=args.repetitions,
             adapter_options=adapter_options,
             enforce_schema=args.enforce_schema,
+            eval_layer=args.eval_layer,
+            tool_surface=args.tool_surface,
+            tool_protocol=args.tool_protocol,
+            harness_id=args.harness_id,
+            layer_preset=args.layer_preset,
             run_id=args.run_id,
             output_dir=args.output_dir,
         )
@@ -242,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
             args.role,
             hardware_signature=args.hardware_signature,
             include_observed=bool(args.include_observed),
+            eval_layer=args.eval_layer,
+            allow_legacy_unspecified=bool(args.allow_legacy_unspecified),
         )
         _print_json(res)
         return 0 if res.get("status") in {"MATCHED", "MATCHED_OBSERVED"} else 1
@@ -273,9 +350,40 @@ def main(argv: list[str] | None = None) -> int:
         cmp_res = store.compare_runs(
             pack_set_hash=args.pack_set_hash,
             include_failed=not bool(args.exclude_failed),
+            allow_mixed_layers=bool(args.allow_mixed_layers),
+            eval_layer=args.eval_layer,
+            tool_surface=args.tool_surface,
         )
         _print_json(cmp_res)
         return 0
+
+    if args.command == "ablate":
+        selected_packs = list(args.packs or [])
+        if args.suite or args.tiers:
+            for pid in resolve_suite_packs(suite_id=args.suite, tiers=args.tiers):
+                if pid not in selected_packs:
+                    selected_packs.append(pid)
+        conditions = [_parse_condition_spec(c) for c in args.conditions]
+        pipe = OsirisPipeline(runs_dir=args.runs_dir, index_db_path=args.index_db)
+        abl = pipe.ablate(
+            model_id=args.model,
+            runtime_id=args.runtime,
+            role_id=args.role,
+            mode=args.mode,
+            base_url=args.base_url,
+            api_key_env=args.api_key_env,
+            probe_pack_ids=selected_packs or None,
+            warmups=args.warmups,
+            repetitions=args.repetitions,
+            enforce_schema=args.enforce_schema,
+            conditions=conditions,
+            run_prefix=args.run_prefix,
+        )
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(abl, indent=2) + "\n", encoding="utf-8")
+        _print_json(abl)
+        return 0 if abl.get("ok") else 1
 
     return 1
 

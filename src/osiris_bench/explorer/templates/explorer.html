@@ -77,6 +77,8 @@ details[open] summary::before { content: "▾ "; }
   <section class="filters">
     <input type="search" id="q" placeholder="Filter by model, runtime, role, pack, or run ID...">
     <select id="hwFilter"><option value="">All hardware</option></select>
+    <select id="layerFilter"><option value="">All eval layers</option></select>
+    <select id="surfaceFilter"><option value="">All tool surfaces</option></select>
     <select id="roleFilter"><option value="">All roles</option></select>
     <select id="verdictFilter">
       <option value="">All verdicts</option>
@@ -144,6 +146,12 @@ $("kpis").innerHTML = kpis.map(([l, v]) => `<div class="kpi"><div class="lbl">${
 
 for (const hw of DATA.hardware_signatures) {
   const o = document.createElement("option"); o.value = hw; o.textContent = hw; $("hwFilter").appendChild(o);
+}
+for (const el of (DATA.eval_layers || [])) {
+  const o = document.createElement("option"); o.value = el; o.textContent = el; $("layerFilter").appendChild(o);
+}
+for (const ts of (DATA.tool_surfaces || [])) {
+  const o = document.createElement("option"); o.value = ts; o.textContent = ts; $("surfaceFilter").appendChild(o);
 }
 for (const role of DATA.roles) {
   const o = document.createElement("option"); o.value = role; o.textContent = role; $("roleFilter").appendChild(o);
@@ -214,7 +222,7 @@ function detailHtml(r) {
     <td class="num">${fmtDuration(p.total_ms)}</td>
     <td class="num">${p.prompt_tokens != null ? Number(p.prompt_tokens).toLocaleString() : "—"} / ${p.completion_tokens != null ? Number(p.completion_tokens).toLocaleString() : "—"}</td>
   </tr>`).join("");
-  return `<tr class="detail-row"><td colspan="10">
+  return `<tr class="detail-row"><td colspan="11">
     ${warns}
     <div class="sub" style="margin-bottom:0.5rem">
       Run ID: <span class="mono">${esc(r.run_id)}</span> · Packs: ${(r.pack_ids || []).map((x) => `<code>${esc(x)}</code>`).join(", ") || "—"}
@@ -230,13 +238,17 @@ function detailHtml(r) {
 function render() {
   const q = $("q").value.trim().toLowerCase();
   const hw = $("hwFilter").value;
+  const el = $("layerFilter").value;
+  const ts = $("surfaceFilter").value;
   const role = $("roleFilter").value;
   const verdict = $("verdictFilter").value;
   const rows = DATA.runs.filter((r) => {
     if (hw && r.hardware_signature !== hw) return false;
+    if (el && (r.eval_layer || "unspecified") !== el) return false;
+    if (ts && (r.tool_surface || "unspecified") !== ts) return false;
     if (role && r.role_id !== role) return false;
     if (verdict && r.verdict !== verdict) return false;
-    const hay = `${r.model_id} ${r.runtime_id} ${r.role_id} ${r.run_id} ${r.hardware_signature} ${(r.pack_ids || []).join(" ")}`.toLowerCase();
+    const hay = `${r.model_id} ${r.runtime_id} ${r.role_id} ${r.run_id} ${r.hardware_signature} ${r.eval_layer || ""} ${r.tool_surface || ""} ${r.tool_protocol || ""} ${r.harness_id || ""} ${(r.pack_ids || []).join(" ")}`.toLowerCase();
     if (q && !hay.includes(q)) return false;
     return true;
   });
@@ -249,7 +261,7 @@ function render() {
 
   $("tableWrap").innerHTML = `<table>
     <thead><tr>
-      <th>Model</th><th>Role</th><th>Runtime</th><th>Hardware</th>
+      <th>Model</th><th>Role</th><th>Layer / Surface</th><th>Runtime</th><th>Hardware</th>
       <th class="num">Probes</th><th class="num">First-Pass</th>
       <th class="num">Decode tok/s</th><th class="num">Repeat CV%</th>
       <th class="num">Tokens (In/Out)</th><th>Verdict</th>
@@ -257,13 +269,15 @@ function render() {
     <tbody>${rows.map((r) => {
       const packsTitle = esc((r.pack_ids || []).join(", "));
       const isOpen = expanded.has(r.run_id);
+      const liftTag = r.harness_lift != null && r.harness_lift !== 0 ? `<div class="sub">lift: ${(r.harness_lift * 100).toFixed(1)}%</div>` : "";
       return `<tr class="run-row" data-run-id="${esc(r.run_id)}">
         <td><strong>${esc(r.model_id)}</strong><div class="sub mono">${esc(r.run_id)}</div></td>
         <td title="${esc((rolesMeta[r.role_id] || {}).description || "")}">${esc(r.role_id)}</td>
+        <td><span class="tag">${esc(r.eval_layer || "unspecified")}</span><div class="sub mono">${esc(r.tool_surface || "unspecified")} · ${esc(r.tool_protocol || "unspecified")}</div></td>
         <td>${esc(r.runtime_id)} <span class="sub">(${esc(r.mode)})</span></td>
         <td class="mono">${esc(r.hardware_signature)}</td>
         <td class="num" title="${packsTitle}">${esc(r.probe_count ?? r.sample_count)}<div class="sub">${(r.pack_ids || []).length || "?"} pack(s)</div></td>
-        <td class="num">${r.first_pass_accuracy != null ? (r.first_pass_accuracy * 100).toFixed(1) + "%" : "—"}</td>
+        <td class="num">${r.first_pass_accuracy != null ? (r.first_pass_accuracy * 100).toFixed(1) + "%" : "—"}${liftTag}</td>
         <td class="num">${fmtNum(r.avg_decode_tps)}${basisLabel(r)}</td>
         <td class="num" title="Per-probe CV across repetitions (— when repetitions=1)">${r.tps_cv_pct != null ? fmtNum(r.tps_cv_pct) + "%" : "—"}</td>
         <td class="num">${fmtTokens(r)}${r.cost_usd != null ? `<div class="sub">${fmtCost(r.cost_usd)}</div>` : ""}</td>
@@ -314,7 +328,7 @@ function render() {
   $("chart").innerHTML = svg;
 }
 
-["q", "hwFilter", "roleFilter", "verdictFilter"].forEach((id) => $(id).addEventListener("input", render));
+["q", "hwFilter", "layerFilter", "surfaceFilter", "roleFilter", "verdictFilter"].forEach((id) => $(id).addEventListener("input", render));
 render();
 </script>
 </body>

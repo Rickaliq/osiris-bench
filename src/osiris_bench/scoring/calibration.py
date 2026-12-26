@@ -98,8 +98,18 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
     )
 
     for run in runs:
-        # Collapse repeats of the same model+runtime+settings into one distinct target bucket.
-        cfg_bucket = f"{run.get('model_id') or 'unknown'}|{run.get('runtime_id') or 'unknown'}|{run.get('settings_hash') or ''}"
+        # Collapse repeats of the same model+runtime+settings+eval-layer+surface+protocol+harness into one bucket.
+        cfg_bucket = "|".join(
+            [
+                str(run.get("model_id") or "unknown"),
+                str(run.get("runtime_id") or "unknown"),
+                str(run.get("settings_hash") or ""),
+                str(run.get("eval_layer") or "unspecified"),
+                str(run.get("tool_surface") or "unspecified"),
+                str(run.get("tool_protocol") or "unspecified"),
+                str(run.get("harness_id") or "unspecified"),
+            ]
+        )
         for s in run.get("samples") or []:
             if s.get("phase") == "warmup":
                 continue
@@ -285,4 +295,113 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
         "tier_summary": tier_summary,
         "pack_summary": pack_summary,
         "probes": probes_out,
+    }
+
+
+def compute_paired_ablation(
+    baseline_run: dict[str, Any],
+    candidate_run: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute paired per-probe deltas between a baseline run and a layered candidate run.
+
+    Quantifies harness/tool lift vs. tax directly on matched (pack_id, probe_id, repeat_index) keys.
+    """
+    def _index_samples(run: dict[str, Any]) -> dict[tuple[str, str, int], dict[str, Any]]:
+        out: dict[tuple[str, str, int], dict[str, Any]] = {}
+        for s in run.get("samples") or []:
+            if s.get("phase") == "warmup":
+                continue
+            key = (str(s.get("pack_id") or ""), str(s.get("probe_id") or ""), int(s.get("repeat_index") or 1))
+            out[key] = s
+        return out
+
+    base_map = _index_samples(baseline_run)
+    cand_map = _index_samples(candidate_run)
+    shared_keys = sorted(set(base_map) & set(cand_map))
+
+    fixed: list[str] = []
+    regressed: list[str] = []
+    both_pass: list[str] = []
+    both_fail: list[str] = []
+    base_first = 0
+    cand_first = 0
+    base_rec = 0
+    cand_rec = 0
+    base_tokens = 0
+    cand_tokens = 0
+    base_ms = 0.0
+    cand_ms = 0.0
+    per_probe: list[dict[str, Any]] = []
+
+    for key in shared_keys:
+        b = base_map[key]
+        c = cand_map[key]
+        bsr = b.get("scorer_receipt") or {}
+        csr = c.get("scorer_receipt") or {}
+        b_ok = bool(bsr.get("first_pass_ok"))
+        c_ok = bool(csr.get("first_pass_ok"))
+        b_rec_ok = bool(bsr.get("recovered_ok") is True or b_ok)
+        c_rec_ok = bool(csr.get("recovered_ok") is True or c_ok)
+        label = f"{key[0]}/{key[1]}#r{key[2]}" if key[0] else f"{key[1]}#r{key[2]}"
+        if not b_rec_ok and c_rec_ok:
+            flip = "fixed"
+            fixed.append(label)
+        elif b_rec_ok and not c_rec_ok:
+            flip = "regressed"
+            regressed.append(label)
+        elif b_rec_ok and c_rec_ok:
+            flip = "both_pass"
+            both_pass.append(label)
+        else:
+            flip = "both_fail"
+            both_fail.append(label)
+        base_first += int(b_ok)
+        cand_first += int(c_ok)
+        base_rec += int(b_rec_ok)
+        cand_rec += int(c_rec_ok)
+        bnr = b.get("normalized_result") or {}
+        cnr = c.get("normalized_result") or {}
+        bt = int(bnr.get("prompt_tokens") or 0) + int(bnr.get("completion_tokens") or 0)
+        ct = int(cnr.get("prompt_tokens") or 0) + int(cnr.get("completion_tokens") or 0)
+        bms = float(bnr.get("total_ms") or 0.0)
+        cms = float(cnr.get("total_ms") or 0.0)
+        base_tokens += bt
+        cand_tokens += ct
+        base_ms += bms
+        cand_ms += cms
+        per_probe.append(
+            {
+                "key": label,
+                "flip": flip,
+                "baseline_first_pass_ok": b_ok,
+                "candidate_first_pass_ok": c_ok,
+                "baseline_recovered_ok": b_rec_ok,
+                "candidate_recovered_ok": c_rec_ok,
+                "token_delta": ct - bt,
+                "wall_ms_delta": round(cms - bms, 2),
+            }
+        )
+
+    n = len(shared_keys)
+    reps_seen = len({k[2] for k in shared_keys}) if shared_keys else 0
+    return {
+        "baseline_run_id": baseline_run.get("run_id"),
+        "candidate_run_id": candidate_run.get("run_id"),
+        "baseline_layer": baseline_run.get("eval_layer") or "unspecified",
+        "candidate_layer": candidate_run.get("eval_layer") or "unspecified",
+        "baseline_tool_surface": baseline_run.get("tool_surface") or "unspecified",
+        "candidate_tool_surface": candidate_run.get("tool_surface") or "unspecified",
+        "shared_samples": n,
+        "fixed": fixed,
+        "regressed": regressed,
+        "both_pass_count": len(both_pass),
+        "both_fail_count": len(both_fail),
+        "first_pass_delta": round((cand_first - base_first) / n, 4) if n else None,
+        "recovered_delta": round((cand_rec - base_rec) / n, 4) if n else None,
+        "baseline_harness_lift": round((base_rec - base_first) / n, 4) if n else None,
+        "candidate_harness_lift": round((cand_rec - cand_first) / n, 4) if n else None,
+        "token_delta": cand_tokens - base_tokens,
+        "wall_ms_delta": round(cand_ms - base_ms, 2),
+        "low_repeat_power": bool(reps_seen < 3 and (fixed or regressed)),
+        "per_probe": per_probe,
     }

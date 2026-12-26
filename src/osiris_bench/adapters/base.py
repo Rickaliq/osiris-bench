@@ -50,6 +50,9 @@ class BaseRuntimeAdapter:
     adapter_id: str = "base"
     runtime_kind: str = "runtime"
     supports_applied_config_probe: bool = False
+    default_eval_layer: str = "bare_model"
+    default_tool_protocol: str = "none"
+    default_harness_id: str = "none"
 
     def __init__(
         self,

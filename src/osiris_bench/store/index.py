@@ -60,6 +60,14 @@ class IndexStore:
                     thinking_tokens INTEGER,
                     schema_enforcement_mode TEXT,
                     used_output_schema_count INTEGER,
+                    eval_layer TEXT NOT NULL DEFAULT 'unspecified',
+                    tool_surface TEXT NOT NULL DEFAULT 'unspecified',
+                    tool_protocol TEXT NOT NULL DEFAULT 'unspecified',
+                    harness_id TEXT NOT NULL DEFAULT 'unspecified',
+                    harness_version TEXT,
+                    isolation_mode TEXT,
+                    layer_preset TEXT,
+                    harness_lift REAL,
                     warnings_json TEXT NOT NULL DEFAULT '[]',
                     dossier_sha256 TEXT NOT NULL,
                     samples_json TEXT NOT NULL DEFAULT '[]'
@@ -86,6 +94,14 @@ class IndexStore:
                 "thinking_tokens": "INTEGER",
                 "schema_enforcement_mode": "TEXT",
                 "used_output_schema_count": "INTEGER",
+                "eval_layer": "TEXT NOT NULL DEFAULT 'unspecified'",
+                "tool_surface": "TEXT NOT NULL DEFAULT 'unspecified'",
+                "tool_protocol": "TEXT NOT NULL DEFAULT 'unspecified'",
+                "harness_id": "TEXT NOT NULL DEFAULT 'unspecified'",
+                "harness_version": "TEXT",
+                "isolation_mode": "TEXT",
+                "layer_preset": "TEXT",
+                "harness_lift": "REAL",
                 "warnings_json": "TEXT NOT NULL DEFAULT '[]'",
             }
             for col, col_type in migrations.items():
@@ -100,6 +116,46 @@ class IndexStore:
         verdict = json.loads((rd / "postflight_verdict.json").read_text(encoding="utf-8"))
 
         target = dossier.get("target") or {}
+        eval_ctx = (
+            target.get("eval_context")
+            if isinstance(target.get("eval_context"), dict)
+            else (campaign.get("eval_context") if isinstance(campaign.get("eval_context"), dict) else {})
+        )
+        runtime_obs_sum = campaign.get("runtime_obs_summary") if isinstance(campaign.get("runtime_obs_summary"), dict) else {}
+        harness_meta = runtime_obs_sum.get("harness_meta") if isinstance(runtime_obs_sum.get("harness_meta"), dict) else {}
+        eval_layer = str(
+            eval_ctx.get("eval_layer")
+            or runtime_obs_sum.get("eval_layer")
+            or harness_meta.get("eval_layer")
+            or ("prompt_wrapped" if str(harness_meta.get("runtime_kind") or "") == "cli_harness" else "unspecified")
+        ).strip().lower() or "unspecified"
+        tool_surface = str(
+            eval_ctx.get("tool_surface")
+            or runtime_obs_sum.get("tool_surface")
+            or harness_meta.get("tool_surface")
+            or "unspecified"
+        ).strip().lower() or "unspecified"
+        tool_protocol = str(
+            eval_ctx.get("tool_protocol")
+            or runtime_obs_sum.get("tool_protocol")
+            or harness_meta.get("tool_protocol")
+            or "unspecified"
+        ).strip().lower() or "unspecified"
+        harness_id = str(
+            eval_ctx.get("harness_id")
+            or runtime_obs_sum.get("harness_id")
+            or harness_meta.get("harness_id")
+            or harness_meta.get("adapter_id")
+            or ("none" if eval_layer == "bare_model" else "unspecified")
+        ).strip().lower() or "unspecified"
+        harness_version = eval_ctx.get("harness_version") or harness_meta.get("cli_version")
+        isolation_mode = eval_ctx.get("isolation_mode") or harness_meta.get("isolation_mode")
+        layer_preset = eval_ctx.get("layer_preset") or runtime_obs_sum.get("layer_preset")
+        fpa_val = verdict.get("first_pass_accuracy")
+        rca_val = verdict.get("recovered_accuracy")
+        harness_lift = verdict.get("harness_lift")
+        if harness_lift is None and isinstance(fpa_val, (int, float)) and isinstance(rca_val, (int, float)):
+            harness_lift = round(float(rca_val) - float(fpa_val), 4)
         stab = (verdict.get("checks") or {}).get("repetition_stability") or {}
         samples = campaign.get("samples") or []
         warm_samples = [s for s in samples if s.get("phase") != "warmup"]
@@ -205,6 +261,14 @@ class IndexStore:
             "thinking_tokens": thinking_tokens,
             "schema_enforcement_mode": schema_enforcement_mode,
             "used_output_schema_count": used_output_schema_count,
+            "eval_layer": eval_layer,
+            "tool_surface": tool_surface,
+            "tool_protocol": tool_protocol,
+            "harness_id": harness_id,
+            "harness_version": str(harness_version) if harness_version is not None else None,
+            "isolation_mode": str(isolation_mode) if isolation_mode is not None else None,
+            "layer_preset": str(layer_preset) if layer_preset is not None else None,
+            "harness_lift": float(harness_lift) if isinstance(harness_lift, (int, float)) else None,
             "warnings_json": json.dumps(list(stab.get("warnings") or [])),
             "dossier_sha256": str(dossier.get("dossier_sha256") or ""),
             "samples_json": json.dumps(samples),
@@ -219,7 +283,9 @@ class IndexStore:
                     cross_probe_tps_cv_pct, tps_basis, tps_sla_enforced, pack_ids_json,
                     pack_set_hash, probe_count, cost_usd, total_ms, prompt_tokens,
                     completion_tokens, thinking_tokens, schema_enforcement_mode,
-                    used_output_schema_count, warnings_json, dossier_sha256, samples_json
+                    used_output_schema_count, eval_layer, tool_surface, tool_protocol,
+                    harness_id, harness_version, isolation_mode, layer_preset, harness_lift,
+                    warnings_json, dossier_sha256, samples_json
                 ) VALUES (
                     :run_id, :run_dir, :recorded_at, :model_id, :runtime_id, :hardware_signature,
                     :role_id, :mode, :settings_hash, :settings_json, :verdict, :promotion_eligible,
@@ -227,7 +293,9 @@ class IndexStore:
                     :cross_probe_tps_cv_pct, :tps_basis, :tps_sla_enforced, :pack_ids_json,
                     :pack_set_hash, :probe_count, :cost_usd, :total_ms, :prompt_tokens,
                     :completion_tokens, :thinking_tokens, :schema_enforcement_mode,
-                    :used_output_schema_count, :warnings_json, :dossier_sha256, :samples_json
+                    :used_output_schema_count, :eval_layer, :tool_surface, :tool_protocol,
+                    :harness_id, :harness_version, :isolation_mode, :layer_preset, :harness_lift,
+                    :warnings_json, :dossier_sha256, :samples_json
                 )
                 ON CONFLICT(run_id) DO UPDATE SET
                     run_dir=excluded.run_dir,
@@ -255,6 +323,14 @@ class IndexStore:
                     thinking_tokens=excluded.thinking_tokens,
                     schema_enforcement_mode=excluded.schema_enforcement_mode,
                     used_output_schema_count=excluded.used_output_schema_count,
+                    eval_layer=excluded.eval_layer,
+                    tool_surface=excluded.tool_surface,
+                    tool_protocol=excluded.tool_protocol,
+                    harness_id=excluded.harness_id,
+                    harness_version=excluded.harness_version,
+                    isolation_mode=excluded.isolation_mode,
+                    layer_preset=excluded.layer_preset,
+                    harness_lift=excluded.harness_lift,
                     warnings_json=excluded.warnings_json,
                     dossier_sha256=excluded.dossier_sha256,
                     samples_json=excluded.samples_json
@@ -355,19 +431,30 @@ class IndexStore:
         *,
         hardware_signature: str | None = None,
         include_observed: bool = False,
+        eval_layer: str | None = "bare_model",
+        allow_legacy_unspecified: bool = False,
     ) -> dict[str, Any]:
-        """Return highest-ranked matching run for a role.
+        """Return highest-ranked matching run for a role with fail-closed layer isolation.
 
-        By default, restricts strictly to VERIFIED promotion-eligible runs.
+        By default, restricts strictly to VERIFIED promotion-eligible bare_model runs.
+        Pass eval_layer='hooked_runtime' / 'agent_harness' / 'simple_tools' to query
+        non-bare qualifications explicitly, or allow_legacy_unspecified=True for pre-v0.4 bundles.
         When include_observed=True, also includes OBSERVED_UNVERIFIED_RUNTIME
         (remote/CLI) runs for exploration without marking them promotion-eligible.
         """
         clauses = ["role_id = ?"]
+        params: list[Any] = [role_id]
         if include_observed:
             clauses.append("verdict IN ('VERIFIED', 'OBSERVED_UNVERIFIED_RUNTIME')")
         else:
             clauses.extend(["verdict = 'VERIFIED'", "promotion_eligible = 1"])
-        params: list[Any] = [role_id]
+        if eval_layer and eval_layer != "any":
+            layer_clean = str(eval_layer).strip().lower()
+            if allow_legacy_unspecified and layer_clean == "bare_model":
+                clauses.append("eval_layer IN ('bare_model', 'unspecified')")
+            else:
+                clauses.append("eval_layer = ?")
+                params.append(layer_clean)
         if hardware_signature:
             clauses.append("hardware_signature = ?")
             params.append(hardware_signature)
@@ -403,6 +490,7 @@ class IndexStore:
         result: dict[str, Any] = {
             "status": status,
             "role_id": role_id,
+            "eval_layer": eval_layer or "any",
             "include_observed": include_observed,
             "best": matches[0] if matches else None,
             "matches": matches,
@@ -414,31 +502,65 @@ class IndexStore:
             )
         return result
 
-    def compare_runs(self, *, pack_set_hash: str | None = None, include_failed: bool = True) -> dict[str, Any]:
-        """Group indexed runs strictly by matching pack_set_hash with 95% Wilson CIs."""
+    def compare_runs(
+        self,
+        *,
+        pack_set_hash: str | None = None,
+        include_failed: bool = True,
+        allow_mixed_layers: bool = False,
+        eval_layer: str | None = None,
+        tool_surface: str | None = None,
+    ) -> dict[str, Any]:
+        """Group indexed runs by (pack_set_hash, eval_layer, tool_surface, tool_protocol) with 95% Wilson CIs."""
         runs = self.list_runs()
-        groups: dict[str, list[dict[str, Any]]] = {}
+        groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+        layer_filter = str(eval_layer).strip().lower() if eval_layer else None
+        surface_filter = str(tool_surface).strip().lower() if tool_surface else None
         for r in runs:
             if not include_failed and r["verdict"] == "FAILED":
                 continue
             psh = r.get("pack_set_hash") or "unknown"
             if pack_set_hash and psh != pack_set_hash:
                 continue
+            el = str(r.get("eval_layer") or "unspecified").lower()
+            ts = str(r.get("tool_surface") or "unspecified").lower()
+            tp = str(r.get("tool_protocol") or "unspecified").lower()
+            if layer_filter and el != layer_filter:
+                continue
+            if surface_filter and ts != surface_filter:
+                continue
             warm = [s for s in r.get("samples") or [] if s.get("phase") != "warmup"]
             passed = sum(1 for s in warm if (s.get("scorer_receipt") or {}).get("first_pass_ok") is True)
+            recovered = sum(
+                1
+                for s in warm
+                if (s.get("scorer_receipt") or {}).get("recovered_ok") is True
+                or (s.get("scorer_receipt") or {}).get("first_pass_ok") is True
+            )
             total = len(warm)
+            probe_count = int(r.get("probe_count") or 0)
+            est_reps = round(total / probe_count, 2) if probe_count > 0 else 0.0
             ci = wilson_ci_95(passed, total)
             entry = {
                 "run_id": r["run_id"],
                 "model_id": r["model_id"],
                 "runtime_id": r["runtime_id"],
                 "hardware_signature": r["hardware_signature"],
+                "eval_layer": el,
+                "tool_surface": ts,
+                "tool_protocol": tp,
+                "harness_id": str(r.get("harness_id") or "unspecified").lower(),
+                "layer_preset": r.get("layer_preset"),
                 "verdict": r["verdict"],
                 "pack_ids": r.get("pack_ids") or [],
                 "passed": passed,
+                "recovered": recovered,
                 "measured": total,
-                "probe_count": r.get("probe_count") or 0,
+                "probe_count": probe_count,
+                "est_repetitions": est_reps,
                 "pass_rate": round(passed / total, 4) if total else None,
+                "recovered_rate": round(recovered / total, 4) if total else None,
+                "harness_lift": round((recovered - passed) / total, 4) if total else None,
                 "wilson_ci_95": list(ci) if ci else None,
                 "total_ms": r.get("total_ms"),
                 "avg_decode_tps": r.get("avg_decode_tps"),
@@ -449,24 +571,52 @@ class IndexStore:
                 "schema_enforcement_mode": r.get("schema_enforcement_mode"),
                 "used_output_schema_count": r.get("used_output_schema_count"),
             }
-            groups.setdefault(psh, []).append(entry)
+            group_key = (psh,) if allow_mixed_layers else (psh, el, ts, tp)
+            groups.setdefault(group_key, []).append(entry)
 
-        for entries in groups.values():
+        out_groups: list[dict[str, Any]] = []
+        for gkey, entries in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             entries.sort(
                 key=lambda e: (
                     -(e["pass_rate"] if e["pass_rate"] is not None else -1.0),
                     (e["total_ms"] if e["total_ms"] is not None else float("inf")),
                 )
             )
+            distinct_strata = sorted({(e["eval_layer"], e["tool_surface"], e["tool_protocol"]) for e in entries})
+            advisories: list[str] = []
+            if allow_mixed_layers and len(distinct_strata) > 1:
+                advisories.append(
+                    f"confounded_layers_warning: mixing {len(distinct_strata)} distinct (eval_layer, tool_surface, tool_protocol) strata"
+                )
+            # Flag overlapping 95% Wilson CIs when repetitions < 3.
+            for i in range(len(entries)):
+                for j in range(i + 1, len(entries)):
+                    a, b = entries[i], entries[j]
+                    ci_a, ci_b = a.get("wilson_ci_95"), b.get("wilson_ci_95")
+                    if ci_a and ci_b and max(ci_a[0], ci_b[0]) <= min(ci_a[1], ci_b[1]):
+                        if (a["est_repetitions"] < 3) or (b["est_repetitions"] < 3):
+                            advisories.append(
+                                f"low_repeat_power: {a['run_id']} vs {b['run_id']} have overlapping 95% Wilson CIs with <3 repetitions"
+                            )
+                            break
+                if any(ad.startswith("low_repeat_power") for ad in advisories):
+                    break
+            group_obj: dict[str, Any] = {
+                "pack_set_hash": gkey[0],
+                "eval_layer": gkey[1] if len(gkey) > 1 else "mixed",
+                "tool_surface": gkey[2] if len(gkey) > 2 else "mixed",
+                "tool_protocol": gkey[3] if len(gkey) > 3 else "mixed",
+                "pack_ids": entries[0]["pack_ids"] if entries else [],
+                "probe_count": entries[0]["probe_count"] if entries else 0,
+                "runs": entries,
+            }
+            if advisories:
+                group_obj["advisories"] = advisories
+            if allow_mixed_layers and len(distinct_strata) > 1:
+                group_obj["confounded_layers_warning"] = True
+            out_groups.append(group_obj)
         return {
-            "group_count": len(groups),
-            "groups": [
-                {
-                    "pack_set_hash": psh,
-                    "pack_ids": entries[0]["pack_ids"] if entries else [],
-                    "probe_count": entries[0]["probe_count"] if entries else 0,
-                    "runs": entries,
-                }
-                for psh, entries in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-            ],
+            "group_count": len(out_groups),
+            "allow_mixed_layers": bool(allow_mixed_layers),
+            "groups": out_groups,
         }

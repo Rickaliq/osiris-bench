@@ -26,6 +26,8 @@ class ClaudeCliAdapter(BaseCliAgentAdapter):
     adapter_id = "claude_cli"
     default_bin = "claude"
     supports_applied_config_probe = False
+    default_eval_layer = "prompt_wrapped"
+    default_harness_id = "claude_cli"
 
     def isolation_flags(self) -> list[str]:
         mode_flag = "--bare" if self.bare else "--safe-mode"

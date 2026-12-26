@@ -165,6 +165,9 @@ class BaseCliAgentAdapter(BaseRuntimeAdapter):
     runtime_kind: str = "cli_harness"
     default_bin: str = ""
     supports_applied_config_probe: bool = False
+    default_eval_layer: str = "prompt_wrapped"
+    default_tool_protocol: str = "prompt_emulated_tool_call"
+    default_harness_id: str = "cli_agent"
 
     def __init__(
         self,
@@ -257,6 +260,9 @@ class BaseCliAgentAdapter(BaseRuntimeAdapter):
             "harness_meta": {
                 "runtime_kind": self.runtime_kind,
                 "adapter_id": self.adapter_id,
+                "harness_id": self.adapter_id,
+                "eval_layer": self.default_eval_layer,
+                "tool_protocol": self.default_tool_protocol,
                 "cli_bin": self.resolve_binary() or self.cli_bin,
                 "cli_version": self.get_version(),
                 "requested_model": self.model,

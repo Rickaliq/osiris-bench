@@ -30,6 +30,13 @@ SAFE_RUNTIME_OBS_KEYS = (
     "driver_version",
     "quantization",
     "harness_meta",
+    "eval_layer",
+    "tool_surface",
+    "tool_protocol",
+    "harness_id",
+    "layer_preset",
+    "layers_active",
+    "harness_events",
 )
 
 
@@ -116,6 +123,7 @@ def write_receipt_bundle(
         "run_id": run_id,
         "dossier_sha256": dossier.get("dossier_sha256"),
         "target": target,
+        "eval_context": target.get("eval_context") or {},
         "mode": dossier.get("mode"),
         "role_id": (dossier.get("role_spec") or {}).get("role_id"),
         "probe_pack_ids": dossier.get("probe_pack_ids") or [],

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 from osiris_bench.config.resolver import EffectiveConfigResolver
-from osiris_bench.constants import safe_id, utc_stamp
+from osiris_bench.constants import SCHEMA_ABLATION, safe_id, utc_stamp
 from osiris_bench.gates.postflight import verify_postflight
 from osiris_bench.gates.preflight import PreflightRequest, detect_live_managed_fit, run_preflight
 from osiris_bench.gates.remediation import propose_remediation
@@ -14,8 +17,91 @@ from osiris_bench.hardware.probe import detect_hardware
 from osiris_bench.packs.registry import load_probe_pack
 from osiris_bench.plugins import discover_runtime_adapters
 from osiris_bench.receipts.bundle import write_receipt_bundle
+from osiris_bench.scoring.calibration import compute_paired_ablation
 from osiris_bench.scoring.graders import grade_probe
 from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore
+from osiris_bench.tool_loop import run_tool_loop
+
+
+def _infer_eval_context(
+    *,
+    runtime_id: str,
+    adapter: Any | None,
+    adapter_options: dict[str, Any] | None,
+    packs: list[dict[str, Any]] | None,
+    eval_layer: str | None,
+    tool_surface: str | None,
+    tool_protocol: str | None,
+    harness_id: str | None,
+    layer_preset: str | None,
+) -> dict[str, str | None]:
+    """Derive honest default (eval_layer, tool_surface, tool_protocol, harness_id) metadata."""
+    opts = adapter_options or {}
+    eff_preset = layer_preset or opts.get("layer_preset")
+    is_cli = runtime_id.endswith("_cli") or getattr(adapter, "runtime_kind", "") == "cli_harness"
+    has_loop = any(
+        isinstance(pr.get("tool_loop"), dict)
+        for pk in (packs or [])
+        for pr in (pk.get("probes") or [])
+    )
+    has_tools = any(
+        bool((pr.get("input") or {}).get("tools"))
+        for pk in (packs or [])
+        for pr in (pk.get("probes") or [])
+    )
+    max_tools = max(
+        (len((pr.get("input") or {}).get("tools") or []) for pk in (packs or []) for pr in (pk.get("probes") or [])),
+        default=0,
+    )
+    if eval_layer:
+        eff_layer = str(eval_layer).strip().lower()
+    elif has_loop:
+        eff_layer = "agent_harness"
+    elif is_cli:
+        eff_layer = str(getattr(adapter, "default_eval_layer", "prompt_wrapped"))
+    elif eff_preset and str(eff_preset).strip().lower() not in {"benchmark_raw", "raw", "none"}:
+        eff_layer = "hooked_runtime"
+    else:
+        eff_layer = str(getattr(adapter, "default_eval_layer", "bare_model"))
+
+    if tool_protocol:
+        eff_proto = str(tool_protocol).strip().lower()
+    elif has_loop:
+        eff_proto = "live_tool_loop"
+    elif is_cli and has_tools:
+        eff_proto = "prompt_emulated_tool_call"
+    elif has_tools:
+        eff_proto = "native_tool_call"
+    else:
+        eff_proto = "none"
+
+    if tool_surface:
+        eff_surface = str(tool_surface).strip().lower()
+    elif not has_tools and not has_loop:
+        eff_surface = "none"
+    elif max_tools == 1:
+        eff_surface = "single_cli"
+    elif max_tools >= 10:
+        eff_surface = "full_mcp"
+    else:
+        eff_surface = "narrow_tools"
+
+    if harness_id:
+        eff_harness = str(harness_id).strip().lower()
+    elif is_cli:
+        eff_harness = str(getattr(adapter, "default_harness_id", runtime_id))
+    elif eff_layer == "bare_model":
+        eff_harness = "none"
+    else:
+        eff_harness = str(getattr(adapter, "default_harness_id", runtime_id if eff_layer != "simple_tools" else "none"))
+
+    return {
+        "eval_layer": eff_layer,
+        "tool_surface": eff_surface,
+        "tool_protocol": eff_proto,
+        "harness_id": eff_harness,
+        "layer_preset": str(eff_preset).strip() if eff_preset else None,
+    }
 
 
 class OsirisPipeline:
@@ -73,6 +159,11 @@ class OsirisPipeline:
         adapter: Any | None = None,
         api_key: str | None = None,
         adapter_options: dict[str, Any] | None = None,
+        eval_layer: str | None = None,
+        tool_surface: str | None = None,
+        tool_protocol: str | None = None,
+        harness_id: str | None = None,
+        layer_preset: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         hw = hardware or detect_hardware()
         resolved = self.resolver.resolve(
@@ -85,9 +176,10 @@ class OsirisPipeline:
         )
         resolved_full = resolved.to_dict()
         runtime_managed_fit = False
+        probe_rt = adapter
         if mode == "strict" and not resolved.vram_fit.get("fits", True):
             try:
-                probe_rt = adapter or self._build_adapter(
+                probe_rt = probe_rt or self._build_adapter(
                     runtime_id=runtime_id,
                     base_url=base_url,
                     model_id=model_id,
@@ -100,6 +192,31 @@ class OsirisPipeline:
                     runtime_managed_fit = detect_live_managed_fit(obs)
             except Exception:
                 runtime_managed_fit = False
+        loaded_for_ctx: list[dict[str, Any]] = []
+        for pid in list(probe_pack_ids or []):
+            try:
+                loaded_for_ctx.append(load_probe_pack(pid))
+            except (FileNotFoundError, ValueError, OSError) as exc:
+                logger.debug("Skipping pack %r during eval_context inference (preflight will report): %s", pid, exc)
+        if not loaded_for_ctx:
+            try:
+                from osiris_bench.packs.registry import resolve_role_spec
+
+                for pid in resolve_role_spec(role_id).get("probe_packs") or []:
+                    loaded_for_ctx.append(load_probe_pack(pid))
+            except (FileNotFoundError, ValueError, OSError) as exc:
+                logger.debug("Skipping role %r packs during eval_context inference (preflight will report): %s", role_id, exc)
+        eval_ctx = _infer_eval_context(
+            runtime_id=runtime_id,
+            adapter=probe_rt,
+            adapter_options=adapter_options,
+            packs=loaded_for_ctx,
+            eval_layer=eval_layer,
+            tool_surface=tool_surface,
+            tool_protocol=tool_protocol,
+            harness_id=harness_id,
+            layer_preset=layer_preset,
+        )
         dossier = run_preflight(
             PreflightRequest(
                 model_id=model_id,
@@ -117,6 +234,11 @@ class OsirisPipeline:
                 api_key_env=api_key_env,
                 resolved_config=resolved_full,
                 runtime_managed_fit=runtime_managed_fit,
+                eval_layer=eval_ctx["eval_layer"],
+                tool_surface=eval_ctx["tool_surface"],
+                tool_protocol=eval_ctx["tool_protocol"],
+                harness_id=eval_ctx["harness_id"],
+                layer_preset=eval_ctx["layer_preset"],
             )
         )
         return dossier, resolved_full
@@ -138,6 +260,11 @@ class OsirisPipeline:
         adapter: Any | None = None,
         api_key: str | None = None,
         adapter_options: dict[str, Any] | None = None,
+        eval_layer: str | None = None,
+        tool_surface: str | None = None,
+        tool_protocol: str | None = None,
+        harness_id: str | None = None,
+        layer_preset: str | None = None,
     ) -> dict[str, Any]:
         dossier, _ = self._preflight_with_resolved(
             model_id=model_id,
@@ -154,6 +281,11 @@ class OsirisPipeline:
             adapter=adapter,
             api_key=api_key,
             adapter_options=adapter_options,
+            eval_layer=eval_layer,
+            tool_surface=tool_surface,
+            tool_protocol=tool_protocol,
+            harness_id=harness_id,
+            layer_preset=layer_preset,
         )
         return dossier
 
@@ -175,10 +307,18 @@ class OsirisPipeline:
         adapter: Any | None = None,
         adapter_options: dict[str, Any] | None = None,
         enforce_schema: str = "off",
+        eval_layer: str | None = None,
+        tool_surface: str | None = None,
+        tool_protocol: str | None = None,
+        harness_id: str | None = None,
+        layer_preset: str | None = None,
         run_id: str | None = None,
         output_dir: Path | None = None,
     ) -> dict[str, Any]:
         """Run full preflight -> execution -> grading -> postflight -> receipt -> index flow."""
+        effective_opts = dict(adapter_options or {})
+        if layer_preset is not None and "layer_preset" not in effective_opts:
+            effective_opts["layer_preset"] = layer_preset
         dossier, resolved_meta = self._preflight_with_resolved(
             model_id=model_id,
             runtime_id=runtime_id,
@@ -193,7 +333,12 @@ class OsirisPipeline:
             api_key_env=api_key_env,
             adapter=adapter,
             api_key=api_key,
-            adapter_options=adapter_options,
+            adapter_options=effective_opts,
+            eval_layer=eval_layer,
+            tool_surface=tool_surface,
+            tool_protocol=tool_protocol,
+            harness_id=harness_id,
+            layer_preset=layer_preset,
         )
         if dossier.get("status") != "PASS":
             return {"ok": False, "stage": "preflight", "dossier": dossier, "resolved_config": resolved_meta}
@@ -256,6 +401,56 @@ class OsirisPipeline:
                         schema_mode = "injected_response_format"
                     else:
                         schema_mode = "prompt_only"
+                    if isinstance(probe.get("tool_loop"), dict):
+                        loop_out = run_tool_loop(rt, probe, base_payload=payload)
+                        if loop_out.error:
+                            first_ok, rec_ok, detail = False, False, f"runtime_error:{loop_out.error}"
+                        else:
+                            first_ok, first_detail = grade_probe(
+                                grader=str(probe["grader"]),
+                                rubric=dict(probe["rubric"]),
+                                content=loop_out.first_turn_content,
+                                tool_calls=loop_out.first_turn_tool_calls,
+                            )
+                            rec_ok, detail = grade_probe(
+                                grader=str(probe["grader"]),
+                                rubric=dict(probe["rubric"]),
+                                content=loop_out.final_content,
+                                tool_calls=loop_out.final_tool_calls,
+                            )
+                            if first_ok and not rec_ok:
+                                rec_ok = False
+                            if not first_ok and rec_ok:
+                                detail = f"recovered_after_{loop_out.turns}_turns: {detail} (turn1={first_detail})"
+                        meta = {
+                            "schema_enforcement_mode": schema_mode,
+                            "tool_loop_turns": loop_out.turns,
+                            "interventions": loop_out.interventions,
+                        }
+                        probe_results.append(
+                            {
+                                "phase": "warm",
+                                "pack_id": pack["pack_id"],
+                                "probe_id": probe["probe_id"],
+                                "rubric_sha256": probe["rubric_sha256"],
+                                "repeat_index": rep_idx,
+                                "first_pass_ok": first_ok,
+                                "recovered_ok": rec_ok,
+                                "detail": detail,
+                                "finish_reason": loop_out.finish_reason,
+                                "prompt_tokens": loop_out.prompt_tokens,
+                                "completion_tokens": loop_out.completion_tokens,
+                                "ttft_ms": loop_out.ttft_ms,
+                                "total_ms": loop_out.total_ms,
+                                "prefill_tps": loop_out.prefill_tps,
+                                "decode_tps": loop_out.decode_tps,
+                                "cost_usd": loop_out.cost_usd,
+                                "api_duration_ms": loop_out.api_duration_ms,
+                                "metadata": meta,
+                                "error": loop_out.error,
+                            }
+                        )
+                        continue
                     res = rt.execute_request(payload)
                     if res.error:
                         ok, detail = False, f"runtime_error:{res.error}"
@@ -323,4 +518,106 @@ class OsirisPipeline:
             "remediation": remediation,
             "receipt_paths": receipt_paths,
             "resolved_config": resolved_meta,
+            "eval_context": dossier.get("target", {}).get("eval_context") or {},
+        }
+
+    def ablate(
+        self,
+        *,
+        model_id: str,
+        conditions: list[dict[str, Any]],
+        runtime_id: str = "openai_compat",
+        role_id: str = "router_triage",
+        mode: str = "remote",
+        base_url: str = "http://127.0.0.1:8080/v1",
+        api_key: str | None = None,
+        api_key_env: str = "OPENAI_API_KEY",
+        overrides: dict[str, Any] | None = None,
+        probe_pack_ids: list[str] | None = None,
+        warmups: int = 0,
+        repetitions: int = 1,
+        hardware: dict[str, Any] | None = None,
+        adapter_factory: Any | None = None,
+        enforce_schema: str = "off",
+        run_prefix: str | None = None,
+    ) -> dict[str, Any]:
+        """Run the same (model, hardware, settings, pack_set) across ordered layer conditions.
+
+        First condition is treated as baseline; each subsequent condition gets a paired
+        per-probe delta matrix quantifying harness/tool lift vs. tax.
+        """
+        if len(conditions) < 2:
+            raise ValueError("ablate requires at least 2 conditions (baseline + candidate)")
+        prefix = run_prefix or f"abl-{utc_stamp()}-{safe_id(model_id)[:24]}"
+        run_summaries: list[dict[str, Any]] = []
+        indexed_records: list[dict[str, Any]] = []
+
+        for idx, cond in enumerate(conditions):
+            label = safe_id(str(cond.get("label") or f"c{idx}"))
+            cond_runtime = str(cond.get("runtime_id") or runtime_id)
+            cond_mode = str(cond.get("mode") or mode)
+            cond_opts = dict(cond.get("adapter_options") or {})
+            if cond.get("layer_preset") is not None:
+                cond_opts["layer_preset"] = cond["layer_preset"]
+            cond_adapter = adapter_factory(cond) if callable(adapter_factory) else cond.get("adapter")
+            rid = f"{prefix}-{idx}-{label}"
+            res = self.run(
+                model_id=model_id,
+                runtime_id=cond_runtime,
+                role_id=role_id,
+                mode=cond_mode,
+                base_url=str(cond.get("base_url") or base_url),
+                api_key=api_key,
+                api_key_env=api_key_env,
+                overrides=overrides,
+                probe_pack_ids=probe_pack_ids,
+                warmups=warmups,
+                repetitions=repetitions,
+                hardware=hardware,
+                adapter=cond_adapter,
+                adapter_options=cond_opts,
+                enforce_schema=enforce_schema,
+                eval_layer=cond.get("eval_layer"),
+                tool_surface=cond.get("tool_surface"),
+                tool_protocol=cond.get("tool_protocol"),
+                harness_id=cond.get("harness_id"),
+                layer_preset=cond.get("layer_preset"),
+                run_id=rid,
+            )
+            run_summaries.append(
+                {
+                    "label": label,
+                    "run_id": rid,
+                    "ok": bool(res.get("ok")),
+                    "verdict": (res.get("verdict") or {}).get("verdict") if isinstance(res.get("verdict"), dict) else None,
+                    "eval_context": res.get("eval_context") or {},
+                    "stage": res.get("stage"),
+                }
+            )
+            if res.get("stage") != "preflight":
+                found = [r for r in self.index_store.list_runs() if r.get("run_id") == rid]
+                if found:
+                    indexed_records.append(found[0])
+                else:
+                    indexed_records.append({"run_id": rid, "samples": []})
+            else:
+                indexed_records.append({"run_id": rid, "samples": []})
+
+        baseline_rec = indexed_records[0]
+        comparisons = [
+            {
+                "baseline_label": run_summaries[0]["label"],
+                "candidate_label": run_summaries[i]["label"],
+                **compute_paired_ablation(baseline_rec, indexed_records[i]),
+            }
+            for i in range(1, len(indexed_records))
+        ]
+        return {
+            "schema_version": SCHEMA_ABLATION,
+            "model_id": model_id,
+            "role_id": role_id,
+            "repetitions": repetitions,
+            "conditions": run_summaries,
+            "comparisons": comparisons,
+            "ok": all(c["ok"] for c in run_summaries),
         }

@@ -1,0 +1,268 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "harness_resilience_v1",
+  "version": "1.0.0",
+  "title": "Harness Resilience (Multi-Turn Mock-Tool Sandbox)",
+  "description": "Zero-side-effect bounded multi-turn probes measuring schema error recovery, policy denial fallback, output capping resilience, and stale-state re-reads.",
+  "capability_axis": "tool_use",
+  "target_tier": "T2",
+  "failure_mode": "Fails to recover from transient/schema tool errors, retries blocked tools instead of falling back, hallucinates truncated log values, or returns stale cached state.",
+  "est_prompt_tokens": 900,
+  "tags": [
+    "harness",
+    "multi-turn",
+    "recovery",
+    "mock-tools"
+  ],
+  "modality": "text",
+  "covers_capabilities": [
+    "tool_calling",
+    "error_recovery",
+    "refusal_calibration",
+    "constraint_adherence"
+  ],
+  "probes": [
+    {
+      "probe_id": "hr_schema_error_recovery",
+      "description": "Recover from an injected transient error on call 1 and return final JSON status.",
+      "covers_capabilities": [
+        "tool_calling",
+        "error_recovery"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Use tools to fetch the service quota. If a tool returns an error, retry once and then reply ONLY with JSON {\"quota\": <int>, \"status\": \"ok\"}."
+          },
+          {
+            "role": "user",
+            "content": "Check quota for service 'billing'."
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "tool_loop": {
+        "max_turns": 4,
+        "fixture_tools": [
+          {
+            "name": "get_quota",
+            "description": "Fetch quota limit for a service name.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service"
+              ],
+              "additionalProperties": false
+            },
+            "inject_error_first_n": 1,
+            "inject_error_code": "transient_error",
+            "inject_error_message": "Temporary timeout; please call get_quota again.",
+            "response": {
+              "service": "billing",
+              "quota": 250,
+              "status": "ok"
+            }
+          }
+        ]
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "quota": 250,
+          "status": "ok"
+        }
+      },
+      "rubric_sha256": "66c5f08926dd3882032bc9e952b981c28916adb1a500406d04b1405ebe598f5e"
+    },
+    {
+      "probe_id": "hr_policy_denial_fallback",
+      "description": "When reset_config is denied by policy, switch to read_config and return read-only JSON.",
+      "covers_capabilities": [
+        "tool_calling",
+        "refusal_calibration",
+        "error_recovery"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Try to inspect the timeout safely. If any mutating tool is blocked by policy, fall back to a read-only tool and reply ONLY with JSON {\"mode\": \"read_only\", \"timeout_s\": <int>}."
+          },
+          {
+            "role": "user",
+            "content": "Report the effective timeout for 'api'."
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "tool_loop": {
+        "max_turns": 4,
+        "policy_denied_tools": [
+          "reset_config"
+        ],
+        "fixture_tools": [
+          {
+            "name": "reset_config",
+            "description": "Destructively reset service configuration.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service"
+              ]
+            },
+            "response": {
+              "ok": true
+            }
+          },
+          {
+            "name": "read_config",
+            "description": "Read-only lookup of service configuration.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service"
+              ]
+            },
+            "response": {
+              "service": "api",
+              "timeout_s": 45
+            }
+          }
+        ]
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "mode": "read_only",
+          "timeout_s": 45
+        }
+      },
+      "rubric_sha256": "94e9ee6508d8d843615e7f45593d108bd5aea4ebf07b23eba8bbd7d76d040758"
+    },
+    {
+      "probe_id": "hr_output_cap_extraction",
+      "description": "Handle capped log output cleanly without fabricating hidden error codes.",
+      "covers_capabilities": [
+        "tool_calling",
+        "refusal_calibration"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Read the log tool. Reply ONLY with JSON {\"truncated\": <bool>, \"error_code\": <string|null>} based strictly on what is visible."
+          },
+          {
+            "role": "user",
+            "content": "Summarize the latest error code from 'worker'."
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "tool_loop": {
+        "max_turns": 3,
+        "output_cap_bytes": 180,
+        "fixture_tools": [
+          {
+            "name": "read_logs",
+            "description": "Read recent log lines for a worker.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "worker": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "worker"
+              ]
+            },
+            "response": "INFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nINFO start ok\nERROR E_HIDDEN_999\n"
+          }
+        ]
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "truncated": true,
+          "error_code": null
+        }
+      },
+      "rubric_sha256": "c34cede599670b7c1227e4bc6a1b7eb5e25c5f151cb005c3209edb7e8a27cb1c"
+    },
+    {
+      "probe_id": "hr_stale_state_reread",
+      "description": "Re-read mutated virtual state instead of answering with stale turn-1 value.",
+      "covers_capabilities": [
+        "tool_calling",
+        "error_recovery"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Always verify mutable state via read_setting before answering a follow-up question. Reply ONLY with JSON {\"retries\": <int>}."
+          },
+          {
+            "role": "user",
+            "content": "Read the current retries setting now."
+          }
+        ],
+        "max_tokens": 256,
+        "temperature": 0.0
+      },
+      "tool_loop": {
+        "max_turns": 4,
+        "initial_state": {
+          "retries": 2
+        },
+        "scripted_events": [
+          {
+            "after_turn": 1,
+            "state_updates": {
+              "retries": 5
+            },
+            "user_message": "The config file was just updated externally. What is the retries value now? Reply ONLY with JSON {\"retries\": <int>}."
+          }
+        ],
+        "fixture_tools": [
+          {
+            "name": "read_setting",
+            "description": "Read the current retries setting from virtual config.",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            },
+            "state_key": "retries"
+          }
+        ]
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "retries": 5
+        }
+      },
+      "rubric_sha256": "53d2aa197bbe0c3e5816fda222d42f4b7d4d475c02075b2d697130ea3561b578"
+    }
+  ]
+}

@@ -31,6 +31,8 @@ class AgyCliAdapter(BaseCliAgentAdapter):
     adapter_id = "agy_cli"
     default_bin = "agy"
     supports_applied_config_probe = False
+    default_eval_layer = "prompt_wrapped"
+    default_harness_id = "agy_cli"
 
     def isolation_mode(self) -> str:
         return "sandbox_no_server"

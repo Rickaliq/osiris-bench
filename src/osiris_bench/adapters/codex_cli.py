@@ -80,6 +80,8 @@ class CodexCliAdapter(BaseCliAgentAdapter):
     adapter_id = "codex_cli"
     default_bin = "codex"
     supports_applied_config_probe = False
+    default_eval_layer = "prompt_wrapped"
+    default_harness_id = "codex_cli"
 
     def isolation_mode(self) -> str:
         return "read_only_ephemeral"
