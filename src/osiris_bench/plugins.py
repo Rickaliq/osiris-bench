@@ -44,6 +44,7 @@ def discover_runtime_adapters() -> dict[str, type[Any]]:
     """Discover built-in and entry-point RuntimeAdapter classes."""
     from osiris_bench.adapters.agy_cli import AgyCliAdapter
     from osiris_bench.adapters.claude_cli import ClaudeCliAdapter
+    from osiris_bench.adapters.codex_cli import CodexCliAdapter
     from osiris_bench.adapters.llama_server import LlamaServerAdapter
     from osiris_bench.adapters.openai_compat import OpenAICompatAdapter
 
@@ -52,6 +53,7 @@ def discover_runtime_adapters() -> dict[str, type[Any]]:
         "llama_server": LlamaServerAdapter,
         "claude_cli": ClaudeCliAdapter,
         "agy_cli": AgyCliAdapter,
+        "codex_cli": CodexCliAdapter,
     }
     for name, obj in _load_group(RUNTIME_GROUP).items():
         if name not in adapters:

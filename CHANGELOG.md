@@ -4,6 +4,22 @@ All notable changes to `osiris-bench` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-25
+
+### Added
+- **OpenAI Codex CLI adapter (`src/osiris_bench/adapters/codex_cli.py`):** Built-in `codex_cli` runtime adapter (`osiris_bench.runtimes` entry point) built on `BaseCliAgentAdapter`, invoking `codex exec --json -`.
+  - Isolates runs with `--ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -s read-only --color never -c approval_policy="never"` so benchmarks never mutate session history, project rules, or user config.
+  - Feeds formatted `[SYSTEM]` / `[PROMPT]` payloads via stdin (`-`) to avoid `ARG_MAX` limits and leading-flag ambiguities.
+  - Adds `is_strict_codex_schema()` to write temporary `--output-schema` files only when schemas satisfy OpenAI strict object requirements (`properties`, `additionalProperties: false`, complete `required`), falling back to inline `[OUTPUT FORMAT]` hints for bare `{"type": "object"}` or tool-call `arguments` schemas.
+  - Parses JSONL events (`thread.started`, `item.completed`, `turn.completed`, `turn.failed`, `error`), records `cached_input_tokens`, `cache_write_input_tokens`, `reasoning_output_tokens`, `item_errors`, and `used_output_schema` in receipt metadata, and fails closed on `turn.failed` or auth errors.
+  - Verified live against `codex-cli 0.177.4` (`gpt-6-luna`, `--effort low`, `router_triage` smoke run): **3/3 (100%)** first-pass accuracy in 11.1s (`osiris verify` `ok: true`, `cached_input_tokens: 9088` per probe). Because `codex exec --json` does not emit separate server-side API duration, `tps_basis` is `wall_clock_ms`, honestly flagging `avg_decode_tps (11.35) < min_decode_tps (20.00)` (`repetition_stability: FAILED`) on short 28–59 token outputs.
+- **Mocked unit tests (`tests/test_codex_cli.py`):** Covers plugin discovery, strict schema eligibility, argv/stdin/output-schema handling, JSONL event parsing, advisory `item.completed` error handling, `turn.failed` and `auth_required` remediation, strict-mode blocking, and end-to-end receipt verification.
+
+### Changed
+- **Conformance registration (`src/osiris_bench/gates/conformance.py`):** Mapped `codex_cli` to `unverified_conformance_adapter` (`OBSERVED_UNVERIFIED_RUNTIME` in `--mode remote`, blocked in `--mode strict`).
+- **Remediation classifier (`src/osiris_bench/gates/remediation.py`):** Added `"login required"`, `"codex login"`, and `"token expired"` to `auth_required` classification.
+- **README & version bump:** Updated CLI harness table and quickstart for `codex_cli`; bumped version `0.2.1` → `0.2.2` in `pyproject.toml` and `src/osiris_bench/constants.py`.
+
 ## [0.2.1] - 2026-12-25
 
 ### Added

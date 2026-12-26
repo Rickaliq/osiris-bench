@@ -73,7 +73,7 @@ osiris report --open
 |---|---|---|---|
 | `claude_cli` | `claude -p --output-format json` | Built-in (`v0.2.0`) | Uses `--safe-mode --strict-mcp-config --no-session-persistence --permission-prompts none --tools ""` by default (preserves OAuth). Emits `OBSERVED_UNVERIFIED_RUNTIME` with `cost_usd`, `api_duration_ms`, and `harness_meta`. |
 | `agy_cli` | `agy --print --output-format json` | Built-in (`v0.2.1`) | Uses `--disable-slash-commands --no-server --sandbox` to isolate from shared server state and slash-command expansion. Detects unauthenticated OAuth prompts and emits `auth_required` remediation. |
-| `codex_cli` | `codex exec` | Planned (`v0.2.2`) | Builds on shared `BaseCliAgentAdapter`. |
+| `codex_cli` | `codex exec --json` | Built-in (`v0.2.2`) | Uses `--ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check -s read-only --color never -c approval_policy="never"`. Feeds prompts via stdin (`-`), attaches `--output-schema` for strict object schemas, and parses JSONL events into `OBSERVED_UNVERIFIED_RUNTIME` receipts. |
 
 ```bash
 # Run against Google Antigravity CLI (requires `agy login`)
@@ -83,6 +83,14 @@ osiris run \
   --role router_triage \
   --mode remote \
   --effort medium
+
+# Run against OpenAI Codex CLI (requires `codex login`)
+osiris run \
+  --model default \
+  --runtime codex_cli \
+  --role router_triage \
+  --mode remote \
+  --effort low
 ```
 
 > **Opt-in live smoke test (incurs API / subscription usage):** `osiris run --model sonnet --runtime claude_cli --role router_triage --mode remote --warmups 0 --repetitions 1 --max-budget-usd 0.25`

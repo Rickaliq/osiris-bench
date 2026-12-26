@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "osiris-bench"
-version = "0.2.1"
+version = "0.2.2"
 description = "Fail-closed, receipt-backed local & API LLM benchmarking suite with 6-axis preflight, applied-config conformance, and a static HTML explorer."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -41,6 +41,7 @@ openai_compat = "osiris_bench.adapters.openai_compat:OpenAICompatAdapter"
 llama_server = "osiris_bench.adapters.llama_server:LlamaServerAdapter"
 claude_cli = "osiris_bench.adapters.claude_cli:ClaudeCliAdapter"
 agy_cli = "osiris_bench.adapters.agy_cli:AgyCliAdapter"
+codex_cli = "osiris_bench.adapters.codex_cli:CodexCliAdapter"
 
 [project.urls]
 Homepage = "https://github.com/Rickaliq/osiris-bench"
