@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from osiris_bench.config.resolver import EffectiveConfigResolver
+from osiris_bench.config.resolver import EffectiveConfigResolver, extract_runtime_declared_settings
 from osiris_bench.constants import SCHEMA_ABLATION, safe_id, utc_stamp
 from osiris_bench.gates.postflight import verify_postflight
 from osiris_bench.gates.preflight import PreflightRequest, detect_live_managed_fit, run_preflight
@@ -164,9 +164,10 @@ class OsirisPipeline:
         tool_protocol: str | None = None,
         harness_id: str | None = None,
         layer_preset: str | None = None,
+        runtime_obs_override: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         hw = hardware or detect_hardware()
-        pre_obs: dict[str, Any] = {}
+        pre_obs: dict[str, Any] = dict(runtime_obs_override) if isinstance(runtime_obs_override, dict) else {}
         probe_rt = adapter
         if probe_rt is None and runtime_id not in {"openai_compat"} and not runtime_id.endswith("_cli"):
             try:
@@ -182,7 +183,7 @@ class OsirisPipeline:
                     probe_rt = cand_rt
             except Exception as exc:
                 logger.debug("Skipping pre-resolve runtime probe for %r: %s", runtime_id, exc)
-        if probe_rt is not None and getattr(probe_rt, "supports_applied_config_probe", False):
+        if not pre_obs and probe_rt is not None and getattr(probe_rt, "supports_applied_config_probe", False):
             try:
                 pre_obs = probe_rt.observe_runtime_config() or {}
             except Exception as exc:
@@ -499,10 +500,55 @@ class OsirisPipeline:
 
         # Re-observe after warmup/measured requests for lazy-loading runtimes
         # whose live config endpoints are unavailable before the first request.
-        if not (runtime_obs.get("props") or runtime_obs.get("argv") or runtime_obs.get("slots")):
+        has_live_obs = bool(
+            runtime_obs.get("props")
+            or runtime_obs.get("server_props")
+            or runtime_obs.get("argv")
+            or runtime_obs.get("slots")
+            or runtime_obs.get("server_slots")
+        )
+        if not has_live_obs:
             refreshed_obs = rt.observe_runtime_config() or {}
-            if refreshed_obs.get("props") or refreshed_obs.get("argv") or refreshed_obs.get("slots") or not runtime_obs:
+            if (
+                refreshed_obs.get("props")
+                or refreshed_obs.get("server_props")
+                or refreshed_obs.get("argv")
+                or refreshed_obs.get("slots")
+                or refreshed_obs.get("server_slots")
+                or not runtime_obs
+            ):
                 runtime_obs = refreshed_obs
+
+        had_runtime_declared = any(
+            isinstance(v, dict) and v.get("source") == "runtime_declared"
+            for v in (resolved_meta.get("provenance") or {}).values()
+        )
+        if not had_runtime_declared and extract_runtime_declared_settings(runtime_obs):
+            refreshed_dossier, refreshed_meta = self._preflight_with_resolved(
+                model_id=model_id,
+                runtime_id=runtime_id,
+                role_id=role_id,
+                mode=mode,
+                base_url=base_url,
+                overrides=overrides,
+                probe_pack_ids=probe_pack_ids,
+                warmups=warmups,
+                repetitions=repetitions,
+                hardware=hardware,
+                api_key_env=api_key_env,
+                adapter=rt,
+                api_key=api_key,
+                adapter_options=effective_opts,
+                eval_layer=eval_layer,
+                tool_surface=tool_surface,
+                tool_protocol=tool_protocol,
+                harness_id=harness_id,
+                layer_preset=layer_preset,
+                runtime_obs_override=runtime_obs,
+            )
+            if refreshed_dossier.get("status") == "PASS":
+                dossier = refreshed_dossier
+                resolved_meta = refreshed_meta
 
         verdict = verify_postflight(
             dossier=dossier,

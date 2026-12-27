@@ -361,3 +361,83 @@ def test_detect_live_managed_fit_preflight_rule() -> None:
     assert allowed["status"] == "PASS"
     assert allowed["axes"]["hardware_fit"]["runtime_managed_fit"] is True
     assert any(w["code"] == "heuristic_vram_bypassed_live_managed_fit" for w in allowed["warnings"])
+
+
+def test_lazy_load_runtime_adopts_runtime_declared_without_clobbering_overrides(tmp_path: Path) -> None:
+    class LazyRuntimeAdapter(FakeRuntimeAdapter):
+        supports_applied_config_probe = True
+
+        def __init__(self, post_obs: dict[str, Any]) -> None:
+            super().__init__(props=None)
+            self._loaded = False
+            self._post_obs = post_obs
+
+        def observe_runtime_config(self) -> dict[str, Any]:
+            if not self._loaded:
+                return {"state": "stopped", "props": None, "slots": None, "argv": None}
+            return dict(self._post_obs)
+
+        def execute_request(self, payload: dict[str, Any], *, timeout_s: float | None = None) -> InferenceResult:
+            self._loaded = True
+            return super().execute_request(payload, timeout_s=timeout_s)
+
+    post_obs = {
+        "source": "live",
+        "config_sha256": "deadbeefcafe",
+        "argv": [
+            "llama-server",
+            "--ctx-size", "32768",
+            "--batch-size", "512",
+            "--ubatch-size", "512",
+            "--cache-type-k", "q8_0",
+            "--cache-type-v", "q8_0",
+            "--flash-attn", "on",
+            "--parallel", "1",
+        ],
+        "server_props": {
+            "source": "live",
+            "n_ctx": 32768,
+            "cache_type_k": "q8_0",
+            "cache_type_v": "q8_0",
+            "flash_attn": True,
+            "n_batch": 512,
+            "n_ubatch": 512,
+            "n_gpu_layers": 99,
+        },
+        "server_slots": [{"id": 0, "n_ctx": 32768}],
+    }
+    hw = {"hardware_signature": "mock-gpu-16gb", "primary_vram_gib": 16.0}
+
+    pipe = OsirisPipeline(runs_dir=tmp_path / "runs", index_db_path=tmp_path / "osiris.sqlite3")
+    res_auto = pipe.run(
+        model_id="qwen3-8b-Q4_K_M",
+        runtime_id="llama_server",
+        role_id="router_triage",
+        mode="remote",
+        hardware=hw,
+        adapter=LazyRuntimeAdapter(post_obs),
+        run_id="run-lazy-auto",
+    )
+    assert res_auto["ok"] is True
+    assert res_auto["verdict"]["verdict"] == "VERIFIED"
+    assert res_auto["verdict"]["checks"]["applied_config_conformance"]["status"] == "VERIFIED"
+    assert res_auto["resolved_config"]["settings"]["cache_type_v"] == "q8_0"
+    assert res_auto["resolved_config"]["settings"]["ubatch_size"] == 512
+    assert res_auto["resolved_config"]["provenance"]["cache_type_v"]["source"] == "runtime_declared"
+    assert verify_receipt_bundle(tmp_path / "runs" / "run-lazy-auto")["ok"] is True
+
+    # Explicit user overrides must still fail closed when the runtime applies something else.
+    res_override = pipe.run(
+        model_id="qwen3-8b-Q4_K_M",
+        runtime_id="llama_server",
+        role_id="router_triage",
+        mode="remote",
+        hardware=hw,
+        overrides={"cache_type_v": "q4_0"},
+        adapter=LazyRuntimeAdapter(post_obs),
+        run_id="run-lazy-override-fail",
+    )
+    assert res_override["ok"] is False
+    conf = res_override["verdict"]["checks"]["applied_config_conformance"]
+    assert conf["status"] == "FAILED"
+    assert any("cache_type_v" in m for m in conf["mismatches"])
