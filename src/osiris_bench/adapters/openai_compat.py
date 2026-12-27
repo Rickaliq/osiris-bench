@@ -155,9 +155,17 @@ class OpenAICompatAdapter(BaseRuntimeAdapter):
         completion_tokens = int(usage.get("completion_tokens") or 0)
         details = usage.get("completion_tokens_details") if isinstance(usage.get("completion_tokens_details"), dict) else {}
         thinking_tokens: int | None = None
-        for cand in (details.get("reasoning_tokens"), usage.get("reasoning_tokens")):
+        thinking_tokens_source: str | None = None
+        for src_name, cand in (
+            ("usage_details", details.get("reasoning_tokens")),
+            ("usage_details", details.get("thinking_tokens")),
+            ("usage", usage.get("reasoning_tokens")),
+            ("usage", usage.get("thinking_tokens")),
+            ("usage", usage.get("reasoning_output_tokens")),
+        ):
             if isinstance(cand, int) and not isinstance(cand, bool) and cand >= 0:
                 thinking_tokens = cand
+                thinking_tokens_source = src_name
                 break
 
         timings = data.get("timings") if isinstance(data.get("timings"), dict) else {}
@@ -171,6 +179,10 @@ class OpenAICompatAdapter(BaseRuntimeAdapter):
         metadata: dict[str, Any] = {}
         if thinking_tokens is not None:
             metadata["thinking_tokens"] = thinking_tokens
+            if thinking_tokens_source:
+                metadata["thinking_tokens_source"] = thinking_tokens_source
+        elif reasoning_content:
+            metadata["thinking_tokens_source"] = "reasoning_content_present_unreported"
         if reasoning_content:
             metadata["reasoning_content_chars"] = len(reasoning_content)
 

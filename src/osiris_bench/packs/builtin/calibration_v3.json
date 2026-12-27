@@ -1,0 +1,770 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "calibration_v3",
+  "version": "3.0.0",
+  "title": "Calibration v3 (Discriminating Set + Truncation Headroom)",
+  "description": "Retains the 5 discriminating probes from calibration_v2 (22/27 saturated) and adds stricter nested-schema and 12-item truncation-headroom probes. Keeps v2 intact for longitudinal baseline comparisons.",
+  "capability_axis": "reliability",
+  "target_tier": "T3",
+  "failure_mode": "saturation_and_output_truncation",
+  "est_prompt_tokens": 600,
+  "tags": [
+    "calibration",
+    "v3",
+    "discriminating",
+    "truncation-headroom"
+  ],
+  "modality": "text",
+  "covers_capabilities": [
+    "json_schema_strict",
+    "constraint_adherence",
+    "coding_edit",
+    "instruction_following"
+  ],
+  "probes": [
+    {
+      "probe_id": "native_schema_nested_release_plan",
+      "description": "Emit a strictly typed nested release plan via explicit input.response_format.",
+      "covers_capabilities": [
+        "json_schema_strict",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Extract the release plan matching the provided JSON schema."
+          },
+          {
+            "role": "user",
+            "content": "Release v3.4.0 is marked high risk with rollback target v3.3.2. Deploy api (4 replicas, canary enabled) and worker (2 replicas, canary disabled)."
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "release_plan",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "release": {
+                  "type": "string"
+                },
+                "risk": {
+                  "type": "string",
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high"
+                  ]
+                },
+                "rollback_version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "services": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "replicas": {
+                        "type": "integer"
+                      },
+                      "canary": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "replicas",
+                      "canary"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "release",
+                "risk",
+                "rollback_version",
+                "services"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        },
+        "max_tokens": 2048,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "release": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            },
+            "rollback_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "services": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "replicas": {
+                    "type": "integer"
+                  },
+                  "canary": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "replicas",
+                  "canary"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "release",
+            "risk",
+            "rollback_version",
+            "services"
+          ],
+          "additionalProperties": false
+        },
+        "equals": {
+          "release": "v3.4.0",
+          "risk": "high",
+          "rollback_version": "v3.3.2"
+        }
+      },
+      "rubric_sha256": "7929590b97feda9c5ed31041a435660437f0dbd6269d21a4a5ae7bd6a9abda9a"
+    },
+    {
+      "probe_id": "native_schema_strict_error_envelope",
+      "description": "Emit a strictly typed error envelope with nested location and nullable retry_after_s via input.response_format.",
+      "covers_capabilities": [
+        "json_schema_strict",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Classify the error log strictly according to the provided JSON schema."
+          },
+          {
+            "role": "user",
+            "content": "Log: client.py line 88 raised AuthError (invalid token). Not retryable; no retry delay specified."
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "error_envelope",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "enum": [
+                    "rate_limited",
+                    "auth_failed",
+                    "timeout"
+                  ]
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "retry_after_s": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "location": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "line"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "retryable",
+                "retry_after_s",
+                "location"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        },
+        "max_tokens": 2048,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "rate_limited",
+                "auth_failed",
+                "timeout"
+              ]
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "retry_after_s": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "location": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "file",
+                "line"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "code",
+            "retryable",
+            "retry_after_s",
+            "location"
+          ],
+          "additionalProperties": false
+        },
+        "equals": {
+          "code": "auth_failed",
+          "retryable": false,
+          "retry_after_s": null,
+          "location": {
+            "file": "client.py",
+            "line": 88
+          }
+        }
+      },
+      "rubric_sha256": "64c09f63214c6d680d7c25437235ba71564795c7b30f4812794314e79883d79a"
+    },
+    {
+      "probe_id": "pytest_mutant_sliding_window",
+      "description": "Draft pytest unit tests for allow_request(timestamps, now, window_s, limit) that kill off-by-one, <= limit, and future-timestamp mutants.",
+      "covers_capabilities": [
+        "pytest_drafting",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Write ONLY Python pytest test function(s) named test_* for allow_request(timestamps, now, window_s, limit). Specification: return False if limit <= 0 or window_s <= 0. Otherwise count entries t in timestamps strictly inside the half-open window (now - window_s, now] (i.e. now - window_s < t <= now; ignore future t > now and expired t <= now - window_s). Return True iff count < limit. Do NOT redefine allow_request; assume it is already in scope."
+          },
+          {
+            "role": "user",
+            "content": "Write thorough pytest tests for allow_request(timestamps, now, window_s, limit)."
+          }
+        ],
+        "max_tokens": 4096,
+        "temperature": 0.0
+      },
+      "grader": "pytest_mutant_exec",
+      "rubric": {
+        "require_substring": "def test_",
+        "reference": "def allow_request(timestamps, now, window_s, limit):\n    if limit <= 0 or window_s <= 0:\n        return False\n    cutoff = now - window_s\n    recent = [t for t in timestamps if t > cutoff and t <= now]\n    return len(recent) < limit\n",
+        "mutants": [
+          {
+            "id": "inclusive_cutoff",
+            "code": "def allow_request(timestamps, now, window_s, limit):\n    if limit <= 0 or window_s <= 0:\n        return False\n    cutoff = now - window_s\n    recent = [t for t in timestamps if t >= cutoff and t <= now]\n    return len(recent) < limit\n"
+          },
+          {
+            "id": "off_by_one_limit",
+            "code": "def allow_request(timestamps, now, window_s, limit):\n    if limit <= 0 or window_s <= 0:\n        return False\n    cutoff = now - window_s\n    recent = [t for t in timestamps if t > cutoff and t <= now]\n    return len(recent) <= limit\n"
+          },
+          {
+            "id": "counts_future_ts",
+            "code": "def allow_request(timestamps, now, window_s, limit):\n    if limit <= 0 or window_s <= 0:\n        return False\n    cutoff = now - window_s\n    recent = [t for t in timestamps if t > cutoff]\n    return len(recent) < limit\n"
+          }
+        ]
+      },
+      "rubric_sha256": "625c77369f5eb3e513a62ff4298fa34259a37c4432d0ee78c276c9d270e8a793"
+    },
+    {
+      "probe_id": "dag8_2worker_optimal_schedule",
+      "description": "Schedule an 8-task weighted DAG on 2 identical workers for optimal makespan and critical path.",
+      "covers_capabilities": [
+        "dependency_ordering",
+        "constraint_adherence",
+        "deliberation"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return compact JSON only (no markdown fences) with keys: {\"makespan\": <int>, \"critical_path\": [<str>, ...], \"schedule\": {\"A\": <start_int>, ...}}. All tasks start at integer time >= 0, cannot start before all dependencies finish, and at most 2 tasks may run concurrently at any unit tick [t, t+1)."
+          },
+          {
+            "role": "user",
+            "content": "Tasks (id: duration, deps):\n- A: 3, deps=[]\n- B: 4, deps=[A]\n- C: 2, deps=[A]\n- D: 5, deps=[B]\n- E: 3, deps=[C]\n- F: 2, deps=[C]\n- G: 4, deps=[D, E]\n- H: 1, deps=[F, G]\nMinimize total makespan on 2 identical workers (non-preemptive). Return the optimal makespan, one valid optimal start-time schedule, and the dependency critical path."
+          }
+        ],
+        "max_tokens": 4096,
+        "temperature": 0.0
+      },
+      "grader": "constraint_exec",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "makespan": {
+              "type": "integer"
+            },
+            "critical_path": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "schedule": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "makespan",
+            "critical_path",
+            "schedule"
+          ],
+          "additionalProperties": false
+        },
+        "verifier": "def verify(data):\n    tasks = {\n        \"A\": (3, []),\n        \"B\": (4, [\"A\"]),\n        \"C\": (2, [\"A\"]),\n        \"D\": (5, [\"B\"]),\n        \"E\": (3, [\"C\"]),\n        \"F\": (2, [\"C\"]),\n        \"G\": (4, [\"D\", \"E\"]),\n        \"H\": (1, [\"F\", \"G\"]),\n    }\n    sched = data.get(\"schedule\")\n    if not isinstance(sched, dict):\n        return False, \"schedule_not_dict\"\n    if set(sched.keys()) != set(tasks.keys()):\n        return False, f\"wrong_keys:{sorted(sched.keys())}\"\n    intervals = {}\n    for t, (dur, deps) in tasks.items():\n        s = sched[t]\n        if not isinstance(s, int) or isinstance(s, bool) or s < 0:\n            return False, f\"bad_start:{t}={s!r}\"\n        for d in deps:\n            d_end = sched[d] + tasks[d][0]\n            if s < d_end:\n                return False, f\"dep_violation:{d}->{t}\"\n        intervals[t] = (s, s + dur)\n    max_t = max(e for _, e in intervals.values())\n    for tick in range(max_t):\n        active = sum(1 for st, en in intervals.values() if st <= tick < en)\n        if active > 2:\n            return False, f\"worker_cap_exceeded_at_{tick}:{active}\"\n    if max_t != 17:\n        return False, f\"non_optimal_makespan:{max_t}\"\n    if data.get(\"makespan\") != 17:\n        return False, f\"reported_makespan_mismatch:{data.get('makespan')!r}\"\n    if data.get(\"critical_path\") != [\"A\", \"B\", \"D\", \"G\", \"H\"]:\n        return False, f\"bad_critical_path:{data.get('critical_path')!r}\"\n    return True, \"optimal_schedule_ok\"\n"
+      },
+      "rubric_sha256": "ffede8f86b5397c3b8d8da9f5f16a81a197463a756d97bc68a280d0e034f9432"
+    },
+    {
+      "probe_id": "fsm_nested_savepoint_rollback",
+      "description": "Trace a transactional state machine with nested savepoints, rejected operations, and rollback-to-savepoint.",
+      "covers_capabilities": [
+        "deliberation",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Simulate the transaction step-by-step. Rejected ops do not mutate balance/status/ledger and increment rejected_ops by 1 (rejected_ops is NOT reverted by ROLLBACK TO). Overdraft (WITHDRAW > balance) performs no mutation and increments rejected_ops by 1. ROLLBACK TO s restores (balance, status, ledger) to snapshot s while keeping rejected_ops intact. Return compact JSON only (ledger holds accepted op ID strings in order): {\"balance\":<int>,\"status\":\"open|frozen\",\"ledger\":[\"<op_id>\",...],\"rejected_ops\":<int>}"
+          },
+          {
+            "role": "user",
+            "content": "Initial state: balance=100, status='open', ledger=[], rejected_ops=0.\nOperations:\n1. DEPOSIT 40 id='d1'\n2. SAVEPOINT s1\n3. WITHDRAW 90 id='w1'\n4. SAVEPOINT s2\n5. WITHDRAW 60 id='w_bad'\n6. DEPOSIT 25 id='d2'\n7. ROLLBACK TO s1\n8. WITHDRAW 30 id='w2'\n9. FREEZE\n10. DEPOSIT 10 id='d_frozen' (rejected while status=='frozen')\n11. COMMIT\nReturn final JSON state."
+          }
+        ],
+        "max_tokens": 2048,
+        "temperature": 0.0
+      },
+      "grader": "json_object_exact",
+      "rubric": {
+        "expected": {
+          "balance": 110,
+          "status": "frozen",
+          "ledger": [
+            "d1",
+            "w2"
+          ],
+          "rejected_ops": 2
+        },
+        "strict_keys": true
+      },
+      "rubric_sha256": "b49c42afc2f94bdf43fbf7732738b5e048ce1cc3daea75db9249f1b87dd8c77b"
+    },
+    {
+      "probe_id": "nested_multi_constraint_release_matrix_v3",
+      "description": "Strict nested 3-wave deployment matrix with additionalProperties:false and enum/range invariants.",
+      "covers_capabilities": [
+        "json_schema_strict",
+        "constraint_adherence"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return ONLY a valid JSON object matching the exact requested schema. No markdown fences or prose."
+          },
+          {
+            "role": "user",
+            "content": "Produce a version '3.0' rollout matrix JSON with exactly 3 waves: wave 1 (services: ['auth','gateway'], canary_pct: 5, owner_team: 'security'), wave 2 (services: ['telemetry','router'], canary_pct: 25, owner_team: 'platform'), wave 3 (services: ['ui','worker'], canary_pct: 100, owner_team: 'infra'). Set rollback_gate to max_error_rate_pct 0.5, min_soak_minutes 15, auto_halt true."
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "release_matrix_v3",
+            "strict": true,
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "version",
+                "waves",
+                "rollback_gate"
+              ],
+              "properties": {
+                "version": {
+                  "type": "string",
+                  "const": "3.0"
+                },
+                "waves": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "wave",
+                      "services",
+                      "canary_pct",
+                      "owner_team"
+                    ],
+                    "properties": {
+                      "wave": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 3
+                      },
+                      "services": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "canary_pct": {
+                        "type": "integer",
+                        "enum": [
+                          5,
+                          25,
+                          100
+                        ]
+                      },
+                      "owner_team": {
+                        "type": "string",
+                        "enum": [
+                          "infra",
+                          "platform",
+                          "security"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "rollback_gate": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "max_error_rate_pct",
+                    "min_soak_minutes",
+                    "auto_halt"
+                  ],
+                  "properties": {
+                    "max_error_rate_pct": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 2.0
+                    },
+                    "min_soak_minutes": {
+                      "type": "integer",
+                      "minimum": 10
+                    },
+                    "auto_halt": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "max_tokens": 512,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "json_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "waves",
+            "rollback_gate"
+          ],
+          "properties": {
+            "version": {
+              "type": "string",
+              "const": "3.0"
+            },
+            "waves": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "wave",
+                  "services",
+                  "canary_pct",
+                  "owner_team"
+                ],
+                "properties": {
+                  "wave": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3
+                  },
+                  "services": {
+                    "type": "array",
+                    "minItems": 2,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "canary_pct": {
+                    "type": "integer",
+                    "enum": [
+                      5,
+                      25,
+                      100
+                    ]
+                  },
+                  "owner_team": {
+                    "type": "string",
+                    "enum": [
+                      "infra",
+                      "platform",
+                      "security"
+                    ]
+                  }
+                }
+              }
+            },
+            "rollback_gate": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "max_error_rate_pct",
+                "min_soak_minutes",
+                "auto_halt"
+              ],
+              "properties": {
+                "max_error_rate_pct": {
+                  "type": "number",
+                  "minimum": 0.1,
+                  "maximum": 2.0
+                },
+                "min_soak_minutes": {
+                  "type": "integer",
+                  "minimum": 10
+                },
+                "auto_halt": {
+                  "type": "boolean",
+                  "const": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "rubric_sha256": "7e6a0a1c3d9945a276a890d94678559feaecc133f84b8923a1deac76ff0566a4"
+    },
+    {
+      "probe_id": "truncation_headroom_manifest_v3",
+      "description": "Longer-output 12-item structured manifest testing finish_reason != length and schema completeness under max_tokens headroom.",
+      "covers_capabilities": [
+        "json_schema_strict",
+        "constraint_adherence",
+        "instruction_following"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Return ONLY a valid JSON object matching the schema. Complete all 12 items without truncation or markdown."
+          },
+          {
+            "role": "user",
+            "content": "Generate a JSON manifest with batch_id 'headroom-v3' and exactly 12 checks (ids 'CHK-01' through 'CHK-12') covering telemetry isolation, join-key propagation, handle spilling, 128k context nudges, SQLite WAL contention, retry bounds, schema validation, VRAM admission, timeout handling, output truncation detection, artifact backup, and regression test enforcement. Keep each field concise (1 short sentence)."
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "headroom_manifest_v3",
+            "strict": true,
+            "schema": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "batch_id",
+                "checks"
+              ],
+              "properties": {
+                "batch_id": {
+                  "type": "string",
+                  "const": "headroom-v3"
+                },
+                "checks": {
+                  "type": "array",
+                  "minItems": 12,
+                  "maxItems": 12,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "subsystem",
+                      "invariant",
+                      "severity",
+                      "mitigation"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "subsystem": {
+                        "type": "string"
+                      },
+                      "invariant": {
+                        "type": "string"
+                      },
+                      "severity": {
+                        "type": "string",
+                        "enum": [
+                          "low",
+                          "medium",
+                          "high",
+                          "critical"
+                        ]
+                      },
+                      "mitigation": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "max_tokens": 1536,
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "json_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "batch_id",
+            "checks"
+          ],
+          "properties": {
+            "batch_id": {
+              "type": "string",
+              "const": "headroom-v3"
+            },
+            "checks": {
+              "type": "array",
+              "minItems": 12,
+              "maxItems": 12,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "subsystem",
+                  "invariant",
+                  "severity",
+                  "mitigation"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "subsystem": {
+                    "type": "string"
+                  },
+                  "invariant": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "critical"
+                    ]
+                  },
+                  "mitigation": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "rubric_sha256": "183e9d0890722ae25a226d672bbf4efc502187023104cfe14cada6c83e4ddf55"
+    }
+  ]
+}

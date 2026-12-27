@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -10,14 +11,23 @@ from typing import Any
 from osiris_bench.constants import utc_now
 from osiris_bench.scoring.calibration import compute_pack_set_hash, wilson_ci_95
 
-DEFAULT_INDEX_DB = Path("osiris.sqlite3")
+
+def default_index_db() -> Path:
+    """Resolve default index DB path from OSIRIS_INDEX_DB or XDG user data dir (never CWD)."""
+    env = os.environ.get("OSIRIS_INDEX_DB", "").strip()
+    if env:
+        return Path(env)
+    return Path.home() / ".local" / "share" / "0-Osiris" / "osiris.sqlite3"
+
+
+DEFAULT_INDEX_DB = default_index_db()
 
 
 class IndexStore:
     """Indexes receipt bundles for fast cache reuse, working configs, role matching, and reporting."""
 
-    def __init__(self, db_path: Path | str = DEFAULT_INDEX_DB) -> None:
-        self.db_path = Path(db_path)
+    def __init__(self, db_path: Path | str | None = None) -> None:
+        self.db_path = Path(db_path) if db_path is not None else default_index_db()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 

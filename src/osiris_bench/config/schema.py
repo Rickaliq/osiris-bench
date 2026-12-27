@@ -9,6 +9,7 @@ import yaml
 
 from osiris_bench.constants import SCHEMA_CONFIG
 from osiris_bench.hardware.probe import detect_hardware
+from osiris_bench.store.index import default_index_db
 
 DEFAULT_CONFIG_PATH = Path("osiris.yaml")
 
@@ -19,10 +20,11 @@ def build_default_config(
     base_url: str = "http://127.0.0.1:8080/v1",
     runtime: str = "openai_compat",
     runs_dir: str = "runs",
-    index_db: str = "osiris.sqlite3",
+    index_db: str | None = None,
 ) -> dict[str, Any]:
     """Build a portable starter osiris.yaml config from auto-detected hardware."""
     hw = hardware or detect_hardware()
+    resolved_index_db = index_db if index_db is not None else str(default_index_db())
     return {
         "schema_version": SCHEMA_CONFIG,
         "defaults": {
@@ -31,7 +33,7 @@ def build_default_config(
             "api_key_env": "OPENAI_API_KEY",
             "mode": "remote" if (runtime == "openai_compat" or runtime.endswith("_cli")) else "strict",
             "runs_dir": runs_dir,
-            "index_db": index_db,
+            "index_db": resolved_index_db,
         },
         "hardware": {
             "detected_signature": hw.get("hardware_signature"),

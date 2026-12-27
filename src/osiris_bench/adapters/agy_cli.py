@@ -102,6 +102,20 @@ class AgyCliAdapter(BaseCliAgentAdapter):
             )
 
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        details = usage.get("completion_tokens_details") if isinstance(usage.get("completion_tokens_details"), dict) else {}
+        thinking_tokens: int | None = None
+        thinking_tokens_source: str | None = None
+        for src_name, cand in (
+            ("usage", usage.get("thinking_tokens")),
+            ("usage_details", details.get("reasoning_tokens")),
+            ("usage_details", details.get("thinking_tokens")),
+            ("usage", usage.get("reasoning_tokens")),
+            ("usage", usage.get("reasoning_output_tokens")),
+        ):
+            if isinstance(cand, int) and not isinstance(cand, bool) and cand >= 0:
+                thinking_tokens = cand
+                thinking_tokens_source = src_name
+                break
         prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
         completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
         cost_usd = _as_float(data.get("total_cost_usd") if "total_cost_usd" in data else data.get("cost_usd"))
@@ -120,11 +134,13 @@ class AgyCliAdapter(BaseCliAgentAdapter):
             "conversation_id": data.get("conversation_id") or data.get("session_id"),
             "status": data.get("status"),
             "num_turns": data.get("num_turns"),
-            "thinking_tokens": usage.get("thinking_tokens"),
+            "thinking_tokens": thinking_tokens,
             "cache_read_tokens": usage.get("cache_read_tokens"),
             "envelope_keys": sorted(str(k) for k in data.keys()),
             "cli_version": self.get_version(),
         }
+        if thinking_tokens_source:
+            metadata["thinking_tokens_source"] = thinking_tokens_source
         if self.max_budget_usd is not None:
             metadata["max_budget_usd_ignored"] = True
 
