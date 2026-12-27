@@ -497,6 +497,13 @@ class OsirisPipeline:
                         }
                     )
 
+        # Re-observe after warmup/measured requests for lazy-loading runtimes
+        # whose live config endpoints are unavailable before the first request.
+        if not (runtime_obs.get("props") or runtime_obs.get("argv") or runtime_obs.get("slots")):
+            refreshed_obs = rt.observe_runtime_config() or {}
+            if refreshed_obs.get("props") or refreshed_obs.get("argv") or refreshed_obs.get("slots") or not runtime_obs:
+                runtime_obs = refreshed_obs
+
         verdict = verify_postflight(
             dossier=dossier,
             probe_results=probe_results,
