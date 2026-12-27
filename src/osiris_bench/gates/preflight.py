@@ -43,7 +43,7 @@ def sanitize_resolved_config(resolved: dict[str, Any] | None) -> dict[str, Any] 
             val = sanitize_public_value(resolved[key], max_depth=2, max_items=32, max_str=256)
             if val is not DROP_VALUE:
                 summary[key] = val
-    for key in ("provenance", "advisories", "vram_fit"):
+    for key in ("provenance", "advisories", "vram_fit", "config_origin_counts"):
         if key in resolved:
             val = sanitize_public_value(resolved[key], max_depth=4, max_items=64, max_str=512)
             if val is not DROP_VALUE:

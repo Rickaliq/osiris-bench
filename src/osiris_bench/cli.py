@@ -176,6 +176,14 @@ def main(argv: list[str] | None = None) -> int:
     p_abl.add_argument("--enforce-schema", choices=["off", "auto"], default="off")
     p_abl.add_argument("--warmups", type=int, default=0)
     p_abl.add_argument("--repetitions", type=int, default=1)
+    p_abl.add_argument("--ctx-size", type=int, default=None)
+    p_abl.add_argument("--batch-size", type=int, default=None)
+    p_abl.add_argument("--ubatch-size", type=int, default=None)
+    p_abl.add_argument("--cache-type-k", default=None)
+    p_abl.add_argument("--cache-type-v", default=None)
+    p_abl.add_argument("--parallel", type=int, default=None)
+    p_abl.add_argument("--n-gpu-layers", type=int, default=None)
+    p_abl.add_argument("--flash-attn", action="store_true", default=None)
     p_abl.add_argument("--runs-dir", type=Path, default=Path("runs"))
     p_abl.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
     p_abl.add_argument("--run-prefix", default=None)
@@ -372,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
             mode=args.mode,
             base_url=args.base_url,
             api_key_env=args.api_key_env,
+            overrides=_build_overrides(args) or None,
             probe_pack_ids=selected_packs or None,
             warmups=args.warmups,
             repetitions=args.repetitions,

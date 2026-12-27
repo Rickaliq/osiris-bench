@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Callable
 from typing import Any
 
@@ -34,6 +35,8 @@ def parse_llama_family_conformance(
     slots = runtime_obs.get("server_slots") or []
     slot0 = slots[0] if isinstance(slots, list) and slots else {}
     cli_text = str(runtime_obs.get("cli_args") or "")
+    if not cli_text and isinstance(runtime_obs.get("argv"), (list, tuple)) and runtime_obs["argv"]:
+        cli_text = shlex.join(str(x) for x in runtime_obs["argv"])
     combined = f"{cli_text}\n{logs}".strip()
 
     if not props and not slots and not combined:

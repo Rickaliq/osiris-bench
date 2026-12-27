@@ -89,6 +89,18 @@ model_families:
     default_ctx_size: 32768
     recommended_batch_ubatch: [512, 256]
     max_parallel_slots: 2
+  qwen4_moe:
+    display_name: "Qwen4 MoE"
+    aliases: ["qwen4", "qwen4_moe", "qwen4moe", "qwen4exp"]
+    attention_family: gqa
+    sparsity_profile: moe_fine_shared
+    supports_thinking: true
+    thinking_modes: ["off", "low", "high", "xhigh"]
+    default_kv_policy: recommended_default
+    default_ctx_size: 32768
+    recommended_batch_ubatch: [512, 256]
+    max_parallel_slots: 2
+    notes: "Theoretical baseline only; live managed runtime flags and verified local receipts override these defaults."
   llama_dense:
     display_name: "Llama Dense"
     aliases: ["llama3", "llama4", "llama"]

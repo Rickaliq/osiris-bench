@@ -166,20 +166,11 @@ class OsirisPipeline:
         layer_preset: str | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         hw = hardware or detect_hardware()
-        resolved = self.resolver.resolve(
-            model_id=model_id,
-            runtime_id=runtime_id,
-            role_id=role_id,
-            base_url=base_url,
-            hardware=hw,
-            overrides=overrides,
-        )
-        resolved_full = resolved.to_dict()
-        runtime_managed_fit = False
+        pre_obs: dict[str, Any] = {}
         probe_rt = adapter
-        if mode == "strict" and not resolved.vram_fit.get("fits", True):
+        if probe_rt is None and runtime_id not in {"openai_compat"} and not runtime_id.endswith("_cli"):
             try:
-                probe_rt = probe_rt or self._build_adapter(
+                cand_rt = self._build_adapter(
                     runtime_id=runtime_id,
                     base_url=base_url,
                     model_id=model_id,
@@ -187,11 +178,30 @@ class OsirisPipeline:
                     api_key_env=api_key_env,
                     adapter_options=adapter_options,
                 )
-                if getattr(probe_rt, "supports_applied_config_probe", False):
-                    obs = probe_rt.observe_runtime_config() or {}
-                    runtime_managed_fit = detect_live_managed_fit(obs)
-            except Exception:
-                runtime_managed_fit = False
+                if getattr(cand_rt, "supports_applied_config_probe", False):
+                    probe_rt = cand_rt
+            except Exception as exc:
+                logger.debug("Skipping pre-resolve runtime probe for %r: %s", runtime_id, exc)
+        if probe_rt is not None and getattr(probe_rt, "supports_applied_config_probe", False):
+            try:
+                pre_obs = probe_rt.observe_runtime_config() or {}
+            except Exception as exc:
+                logger.debug("Pre-resolve observe_runtime_config failed for %r: %s", runtime_id, exc)
+                pre_obs = {}
+
+        resolved = self.resolver.resolve(
+            model_id=model_id,
+            runtime_id=runtime_id,
+            role_id=role_id,
+            base_url=base_url,
+            hardware=hw,
+            overrides=overrides,
+            runtime_obs=pre_obs or None,
+        )
+        resolved_full = resolved.to_dict()
+        runtime_managed_fit = False
+        if mode == "strict" and not resolved.vram_fit.get("fits", True):
+            runtime_managed_fit = detect_live_managed_fit(pre_obs)
         loaded_for_ctx: list[dict[str, Any]] = []
         for pid in list(probe_pack_ids or []):
             try:
@@ -349,7 +359,7 @@ class OsirisPipeline:
             model_id=model_id,
             api_key=api_key,
             api_key_env=api_key_env,
-            adapter_options=adapter_options,
+            adapter_options=effective_opts,
         )
         runtime_obs = rt.observe_runtime_config() or {}
         packs = [load_probe_pack(pid) for pid in dossier["probe_pack_ids"]]
