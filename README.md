@@ -1,5 +1,9 @@
 # Osiris Bench (`osiris-bench`)
 
+[![CI](https://github.com/Rickaliq/osiris-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/Rickaliq/osiris-bench/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Rickaliq/osiris-bench)](https://github.com/Rickaliq/osiris-bench/releases)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
 > Fail-closed, receipt-backed LLM benchmarking for local runtimes and OpenAI-compatible APIs.
 
 Osiris Bench treats model benchmarking like engineering verification instead of vibes:
@@ -158,6 +162,29 @@ External extensions register via standard Python entry points in `pyproject.toml
 - `osiris_bench.runtimes` — custom `RuntimeAdapter` implementations
 - `osiris_bench.conformance` — engine-specific applied-config log/metadata parsers
 - `osiris_bench.probe_packs` — functions returning paths to custom `osiris-probe-pack/v1` JSON packs
+
+## Benchmarking Local Models with Thoth Gateway
+
+Serve local models on a single port (`:18380`) with [**thoth-gateway**](https://github.com/Rickaliq/thoth-gateway) and benchmark them directly using Osiris Bench's OpenAI-compatible adapter:
+
+```bash
+# With thoth-gateway running on http://127.0.0.1:18380
+osiris run \
+  --model <model-id> \
+  --runtime openai_compat \
+  --base-url http://127.0.0.1:18380/v1 \
+  --role router_triage \
+  --mode remote \
+  --suite smoke
+```
+
+## Ecosystem & Related Projects
+
+- [**thoth-gateway**](https://github.com/Rickaliq/thoth-gateway) — Single-port (`:18380`) local AI model-serving gateway with manifest-based engine supervision, VRAM admission, crash-safe process leases, and OpenAI-compatible `/v1/*` + `/v1/realtime` APIs (MIT).
+
+## Changelog & Releases
+
+See [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [GitHub Releases](https://github.com/Rickaliq/osiris-bench/releases) for versioned release notes.
 
 ## License
 

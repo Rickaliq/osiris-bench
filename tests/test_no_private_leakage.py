@@ -22,7 +22,6 @@ BANNED_PATTERNS = (
     "0-consulting",
     "0-gaming",
     "0-system",
-    ":18380",
     ":18381",
     ":18181",
     "0-mega-cli",

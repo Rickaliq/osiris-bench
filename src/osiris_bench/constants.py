@@ -7,9 +7,13 @@ import json
 import math
 import re
 from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
-__version__ = "0.3.0"
+try:
+    __version__ = version("osiris-bench")
+except PackageNotFoundError:  # pragma: no cover - uninstalled source tree fallback
+    __version__ = "0.3.0"
 
 SCHEMA_PREFLIGHT = "osiris-preflight-dossier/v1"
 SCHEMA_POSTFLIGHT = "osiris-postflight-verdict/v1"

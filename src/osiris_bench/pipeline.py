@@ -6,8 +6,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
-
 from osiris_bench.config.resolver import EffectiveConfigResolver
 from osiris_bench.constants import SCHEMA_ABLATION, safe_id, utc_stamp
 from osiris_bench.gates.postflight import verify_postflight
@@ -21,6 +19,8 @@ from osiris_bench.scoring.calibration import compute_paired_ablation
 from osiris_bench.scoring.graders import grade_probe
 from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore
 from osiris_bench.tool_loop import run_tool_loop
+
+logger = logging.getLogger(__name__)
 
 
 def _infer_eval_context(
