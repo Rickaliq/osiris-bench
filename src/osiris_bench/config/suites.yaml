@@ -33,6 +33,9 @@ capability_axes:
   long_context_retrieval:
     label: "Multi-Scale Long-Context Retrieval"
     description: "2-hop cross-reference extraction with semantic distractors across 8k/32k/64k depths."
+  local_reliability:
+    label: "Local-Model Reliability & Failure Modes"
+    description: "Strict raw JSON emission, policy refusal without hallucinated compliance, surgical multi-file diffs, and non-looping tool-error recovery."
 
 suites:
   smoke:
@@ -96,3 +99,8 @@ suites:
     description: "Matched isomorphic 3-surface tool comparison (full_mcp vs narrow_tools vs cli_bridge)."
     packs:
       - tool_surface_factorial_v1
+
+  local_reliability:
+    description: "High-discrimination local-model failure-mode suite (strict raw JSON, policy refusal, surgical multi-file diff, non-looping tool-error recovery)."
+    packs:
+      - local_reliability_v1
