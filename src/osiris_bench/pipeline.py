@@ -363,7 +363,8 @@ class OsirisPipeline:
             adapter_options=effective_opts,
         )
         runtime_obs = rt.observe_runtime_config() or {}
-        packs = [load_probe_pack(pid) for pid in dossier["probe_pack_ids"]]
+        pack_refs = list(probe_pack_ids) if probe_pack_ids else list(dossier["probe_pack_ids"])
+        packs = [load_probe_pack(pid) for pid in pack_refs]
 
         probe_results: list[dict[str, Any]] = []
         # Warmup requests excluded from steady-state TPS & accuracy.
