@@ -147,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_rep = sub.add_parser("report", help="Build the static interactive HTML explorer.")
     p_rep.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
+    p_rep.add_argument("--runs-dir", type=Path, default=None, help="Optional runs directory containing calibration/ablation receipts.")
     p_rep.add_argument("--output", type=Path, default=DEFAULT_HTML_OUT)
     p_rep.add_argument("--open", action="store_true", dest="open_browser")
 
@@ -338,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "report":
-        out = render_explorer_html(index_db_path=args.index_db, output_path=args.output)
+        out = render_explorer_html(index_db_path=args.index_db, output_path=args.output, runs_dir=args.runs_dir)
         if args.open_browser:
             webbrowser.open(out.as_uri())
         _print_json({"ok": True, "report_path": str(out)})

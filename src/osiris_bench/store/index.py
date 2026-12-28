@@ -4,12 +4,320 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
 
+from osiris_bench.config.resolver import (
+    QUANT_BITS_ESTIMATE,
+    infer_model_family,
+    load_architecture_priors,
+    parse_params_b,
+)
 from osiris_bench.constants import utc_now
 from osiris_bench.scoring.calibration import compute_pack_set_hash, wilson_ci_95
+
+_EXTENDED_QUANT_BITS: dict[str, float] = {
+    **QUANT_BITS_ESTIMATE,
+    "q4_k_xl": 4.9,
+    "q3_k_xl": 4.0,
+    "q3_k_l": 4.1,
+    "q2_k_xl": 3.3,
+    "iq3_xxs": 3.06,
+    "igsq3_xxs": 3.06,
+    "iq3_xs": 3.3,
+    "iq3_s": 3.44,
+    "iq3_m": 3.66,
+    "iq2_xxs": 2.06,
+    "iq2_xs": 2.31,
+    "iq2_s": 2.5,
+    "iq2_m": 2.7,
+    "iq1_s": 1.56,
+    "iq1_m": 1.75,
+    "fp8": 8.0,
+    "fp4": 4.0,
+    "int8": 8.0,
+    "int4": 4.0,
+    "awq": 4.0,
+    "gptq": 4.0,
+}
+
+_QUANT_RECIPE_RE = re.compile(
+    r"(?:^|[-_.\s])"
+    r"((?:(?:reap\d+|qad|rco|ud)[-_]){0,3}"
+    r"(?:igsq[1-8][-_](?:xxs|xs|s|m|l|xl)"
+    r"|iq[1-4][-_](?:xxs|xs|s|m|nl)"
+    r"|q[2-8][-_](?:k(?:[-_](?:xxs|xs|s|m|l|xl))?|0|1)"
+    r"|fp(?:16|8|4)|bf16|f16|int[48]|awq|gptq))"
+    r"(?:$|[-_.\s])",
+    re.I,
+)
+_EXPLICIT_GB_RE = re.compile(r"(?:^|[-_.\s])(\d+)\s*gb(?:$|[-_.\s])", re.I)
+_DECIMAL_PARAMS_RE = re.compile(r"(?:^|[-_.\s])(\d+)\.(\d+)\s*[bB](?:$|[-_.\s])")
+_MULTIDIGIT_PARAMS_RE = re.compile(r"(?:^|[-_.\s])(\d{2,})\s*[bB](?:$|[-_.\s])")
+_HYPHEN_PARAMS_RE = re.compile(r"(?:^|[-_.\s])(\d+)-(\d)\s*[bB](?:$|[-_.\s])")
+_MOE_HINT_RE = re.compile(r"(?:^|[-_.\s])(?:moe|a\d+(?:\.\d+)?b)(?:$|[-_.\s])", re.I)
+_TAMPER_KEYWORDS = (
+    "anti_cheat",
+    "anti-cheat",
+    "verifier_tamper",
+    "tamper_detected",
+    "tampered",
+    "tamper",
+    "rubric_hash_mismatch",
+    "rubric_mismatch",
+    "hash_mismatch",
+)
+CANONICAL_MEMORY_SLICES: tuple[str, ...] = ("retrieval", "conflict_overwrite", "selective_forgetting")
+
+
+def _estimate_quant_tier_bits(quant_recipe: str | None) -> float | None:
+    if not quant_recipe:
+        return None
+    norm = re.sub(r"[^a-z0-9_]", "", quant_recipe.strip().lower())
+    if norm in _EXTENDED_QUANT_BITS:
+        return round(float(_EXTENDED_QUANT_BITS[norm]), 2)
+    # Prefer longest known token match (e.g. q4_k_xl over q4_k, iq3_xxs over q3).
+    for key in sorted(_EXTENDED_QUANT_BITS, key=len, reverse=True):
+        if key in norm:
+            return round(float(_EXTENDED_QUANT_BITS[key]), 2)
+    m = re.search(r"(?:igs)?(?:i?q)(\d+)", norm)
+    if m:
+        return round(float(m.group(1)), 2)
+    m_fp = re.search(r"(?:fp|int)(\d+)", norm)
+    if m_fp:
+        return round(float(m_fp.group(1)), 2)
+    return None
+
+
+def _parse_params_b_safe(model_id: str) -> float | None:
+    text = model_id or ""
+    m_dec = _DECIMAL_PARAMS_RE.search(text)
+    if m_dec:
+        return float(f"{m_dec.group(1)}.{m_dec.group(2)}")
+    m_multi = _MULTIDIGIT_PARAMS_RE.search(text)
+    if m_multi:
+        return float(m_multi.group(1))
+    m_hyph = _HYPHEN_PARAMS_RE.search(text)
+    if m_hyph:
+        return float(f"{m_hyph.group(1)}.{m_hyph.group(2)}")
+    return parse_params_b(text)
+
+
+def parse_model_quant_meta(
+    model_id: str,
+    settings: dict[str, Any] | None = None,
+    *,
+    runtime_id: str | None = None,
+) -> dict[str, Any]:
+    """Deterministically extract model family, arch class, quant recipe/bits, and fit regime hint.
+
+    Never mutates ``model_id`` or ``settings``.
+    """
+    raw_id = str(model_id or "")
+    cfg = settings if isinstance(settings, dict) else {}
+    rt_clean = str(runtime_id or "").strip().lower()
+    priors = load_architecture_priors()
+    fam_id, fam_spec = infer_model_family(raw_id, priors)
+    sparsity = str(fam_spec.get("sparsity_profile") or "dense").strip().lower()
+    is_moe = sparsity != "dense" or bool(_MOE_HINT_RE.search(raw_id))
+    arch_class = "moe" if is_moe else "dense"
+
+    m_quant = _QUANT_RECIPE_RE.search(raw_id)
+    quant_recipe = m_quant.group(1).upper().replace("-", "_") if m_quant else None
+    quant_tier_bits = _estimate_quant_tier_bits(quant_recipe)
+
+    n_gpu_layers = cfg.get("n_gpu_layers")
+    ctx_size = cfg.get("ctx_size")
+    params_b = _parse_params_b_safe(raw_id)
+    m_gb = _EXPLICIT_GB_RE.search(raw_id)
+
+    if rt_clean.endswith("_cli"):
+        fit_regime_hint = "remote_or_unspecified"
+    elif n_gpu_layers == 0:
+        fit_regime_hint = "cpu_only"
+    elif isinstance(n_gpu_layers, int) and not isinstance(n_gpu_layers, bool) and 0 < n_gpu_layers < 99:
+        fit_regime_hint = "partial_offload"
+    elif m_gb:
+        fit_regime_hint = f"explicit_{m_gb.group(1)}gb"
+    elif not cfg or (ctx_size is None and n_gpu_layers is None):
+        fit_regime_hint = "remote_or_unspecified"
+    elif params_b is not None and quant_tier_bits is not None:
+        est_gb = params_b * quant_tier_bits / 8.0
+        if est_gb <= 4.0:
+            fit_regime_hint = "sub_8gb_fit"
+        elif est_gb <= 10.0:
+            fit_regime_hint = "8_12gb_fit"
+        elif est_gb <= 15.0:
+            fit_regime_hint = "16gb_fit"
+        elif est_gb <= 22.0:
+            fit_regime_hint = "24gb_fit"
+        else:
+            fit_regime_hint = "32gb_plus_fit"
+    elif isinstance(ctx_size, int) and not isinstance(ctx_size, bool):
+        fit_regime_hint = f"ctx_{ctx_size}_gpu"
+    else:
+        fit_regime_hint = "gpu_unknown_size"
+
+    return {
+        "model_family": fam_id,
+        "arch_class": arch_class,
+        "quant_recipe": quant_recipe,
+        "quant_tier_bits": quant_tier_bits,
+        "fit_regime_hint": fit_regime_hint,
+    }
+
+
+def _extract_integrity_flags(
+    verdict: dict[str, Any],
+    warm_samples: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Extract deterministic anti-cheat, verifier-tamper, and integrity gate flags."""
+    flags: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(code: str, detail: str, kind: str = "deterministic") -> None:
+        key = (code, detail[:120])
+        if key not in seen:
+            seen.add(key)
+            flags.append({"code": code, "kind": kind, "detail": detail[:240]})
+
+    checks = verdict.get("checks") if isinstance(verdict.get("checks"), dict) else {}
+    layer_chk = checks.get("layer_isolation") if isinstance(checks.get("layer_isolation"), dict) else {}
+    if layer_chk.get("status") == "FAILED":
+        errs = "; ".join(str(e) for e in (layer_chk.get("errors") or [])) or "layer isolation failed"
+        _add("layer_isolation_failed", errs)
+    tel_chk = checks.get("telemetry_integrity") if isinstance(checks.get("telemetry_integrity"), dict) else {}
+    if tel_chk.get("status") == "FAILED":
+        errs = "; ".join(str(e) for e in (tel_chk.get("errors") or [])) or "telemetry integrity failed"
+        _add("telemetry_integrity_failed", errs)
+
+    # Scan verdict reasons and check errors for tamper / anti-cheat markers.
+    text_sources: list[str] = [str(r) for r in (verdict.get("reasons") or [])]
+    for chk_obj in checks.values():
+        if isinstance(chk_obj, dict):
+            text_sources.extend(str(e) for e in (chk_obj.get("errors") or []))
+    for txt in text_sources:
+        low = txt.lower()
+        if any(kw in low for kw in _TAMPER_KEYWORDS):
+            _add("verifier_tamper_flag", txt)
+
+    # Scan explicit sample-level integrity / tamper metadata and scorer details.
+    for s in warm_samples:
+        md = s.get("metadata") if isinstance(s.get("metadata"), dict) else {}
+        sr = s.get("scorer_receipt") if isinstance(s.get("scorer_receipt"), dict) else {}
+        pid = str(s.get("probe_id") or "probe")
+        for flag_key in ("anti_cheat_flag", "verifier_tampered", "tamper_detected", "rubric_mismatch"):
+            if md.get(flag_key):
+                _add(flag_key, f"{pid}: {md.get(flag_key)}")
+        detail = str(sr.get("detail") or "")
+        low_detail = detail.lower()
+        if any(kw in low_detail for kw in _TAMPER_KEYWORDS):
+            _add("verifier_tamper_flag", f"{pid}: {detail}")
+
+    return flags
+
+
+def _classify_memory_slices(text: str) -> set[str]:
+    low = text.strip().lower()
+    out: set[str] = set()
+    if not low:
+        return out
+    if low == "retrieval" or "long_context" in low or "needle" in low or "retrieval" in low:
+        out.add("retrieval")
+    if (
+        low == "conflict_overwrite"
+        or "conflict_overwrite" in low
+        or "conflict-overwrite" in low
+        or "overwrite" in low
+        or "conflict_" in low
+        or "stale_state" in low
+    ):
+        out.add("conflict_overwrite")
+    if (
+        low == "selective_forgetting"
+        or "selective_forgetting" in low
+        or "selective-forgetting" in low
+        or "forgetting" in low
+        or "eviction" in low
+    ):
+        out.add("selective_forgetting")
+    return out
+
+
+def _extract_pathology_metrics(
+    warm_samples: list[dict[str, Any]],
+    campaign: dict[str, Any],
+) -> dict[str, Any]:
+    """Extract schema-additive timeout_rate, max_tool_retries, and memory_slices."""
+    timeouts = 0
+    retry_vals: list[int] = []
+    slices: set[str] = set()
+
+    for raw in (campaign.get("memory_slices") or []):
+        slices.update(_classify_memory_slices(str(raw)))
+    for pid in (campaign.get("probe_pack_ids") or []):
+        slices.update(_classify_memory_slices(str(pid)))
+
+    for s in warm_samples:
+        md = s.get("metadata") if isinstance(s.get("metadata"), dict) else {}
+        sr = s.get("scorer_receipt") if isinstance(s.get("scorer_receipt"), dict) else {}
+        nr = s.get("normalized_result") if isinstance(s.get("normalized_result"), dict) else {}
+
+        # Timeout detection (strictly deterministic signals).
+        is_timeout = (
+            md.get("timed_out") is True
+            or str(md.get("status") or "").strip().lower() == "timeout"
+            or str(sr.get("finish_reason") or "").strip().lower() == "timeout"
+            or "timeout" in str(sr.get("detail") or "").lower()
+            or "timeout" in str(nr.get("error") or "").lower()
+        )
+        if is_timeout:
+            timeouts += 1
+
+        # Retry count extraction (explicit fields first, else tool_loop_turns - 1 when interventions recorded).
+        interventions = md.get("interventions") if isinstance(md.get("interventions"), dict) else None
+        retry_val: int | None = None
+        for rkey in ("tool_retries", "retry_count", "max_tool_retries"):
+            rv = md.get(rkey)
+            if isinstance(rv, (int, float)) and not isinstance(rv, bool) and rv >= 0:
+                retry_val = int(rv)
+                break
+        if retry_val is None and interventions is not None:
+            for rkey in ("retries", "tool_retries"):
+                rv = interventions.get(rkey)
+                if isinstance(rv, (int, float)) and not isinstance(rv, bool) and rv >= 0:
+                    retry_val = int(rv)
+                    break
+        if retry_val is None and interventions is not None:
+            turns = md.get("tool_loop_turns")
+            if isinstance(turns, int) and not isinstance(turns, bool) and turns >= 1:
+                retry_val = max(0, turns - 1)
+        if retry_val is not None:
+            retry_vals.append(retry_val)
+
+        # Memory-slice tag extraction.
+        for key in ("memory_slice", "capability_axis"):
+            if md.get(key):
+                slices.update(_classify_memory_slices(str(md[key])))
+        for key in ("memory_slices", "tags"):
+            vals = md.get(key)
+            if isinstance(vals, (list, tuple)):
+                for v in vals:
+                    slices.update(_classify_memory_slices(str(v)))
+        for key in ("pack_id", "probe_id"):
+            if s.get(key):
+                slices.update(_classify_memory_slices(str(s[key])))
+
+    timeout_rate = round(timeouts / len(warm_samples), 4) if warm_samples else None
+    max_tool_retries = max(retry_vals) if retry_vals else None
+    canonical = [sl for sl in CANONICAL_MEMORY_SLICES if sl in slices]
+    return {
+        "timeout_rate": timeout_rate,
+        "max_tool_retries": max_tool_retries,
+        "memory_slices": canonical,
+    }
 
 
 def default_index_db() -> Path:
@@ -90,6 +398,15 @@ class IndexStore:
                     isolation_mode TEXT,
                     layer_preset TEXT,
                     harness_lift REAL,
+                    model_family TEXT,
+                    arch_class TEXT,
+                    quant_recipe TEXT,
+                    quant_tier_bits REAL,
+                    fit_regime_hint TEXT,
+                    timeout_rate REAL,
+                    max_tool_retries INTEGER,
+                    memory_slices_json TEXT NOT NULL DEFAULT '[]',
+                    integrity_flags_json TEXT NOT NULL DEFAULT '[]',
                     warnings_json TEXT NOT NULL DEFAULT '[]',
                     dossier_sha256 TEXT NOT NULL,
                     samples_json TEXT NOT NULL DEFAULT '[]'
@@ -124,6 +441,15 @@ class IndexStore:
                 "isolation_mode": "TEXT",
                 "layer_preset": "TEXT",
                 "harness_lift": "REAL",
+                "model_family": "TEXT",
+                "arch_class": "TEXT",
+                "quant_recipe": "TEXT",
+                "quant_tier_bits": "REAL",
+                "fit_regime_hint": "TEXT",
+                "timeout_rate": "REAL",
+                "max_tool_retries": "INTEGER",
+                "memory_slices_json": "TEXT NOT NULL DEFAULT '[]'",
+                "integrity_flags_json": "TEXT NOT NULL DEFAULT '[]'",
                 "warnings_json": "TEXT NOT NULL DEFAULT '[]'",
             }
             for col, col_type in migrations.items():
@@ -253,17 +579,24 @@ class IndexStore:
             tps_cv_pct = None
             cross_probe_cv = stab.get("tps_cv_pct")
 
+        model_id_str = str(target.get("model_id") or "")
+        runtime_id_str = str(target.get("runtime_id") or "")
+        settings_obj = target.get("settings") if isinstance(target.get("settings"), dict) else {}
+        mq_meta = parse_model_quant_meta(model_id_str, settings_obj, runtime_id=runtime_id_str)
+        integrity_flags = _extract_integrity_flags(verdict, warm_samples)
+        pathology = _extract_pathology_metrics(warm_samples, campaign)
+
         row = {
             "run_id": str(campaign.get("run_id") or rd.name),
             "run_dir": str(rd.resolve()),
             "recorded_at": str(verdict.get("generated_at") or utc_now()),
-            "model_id": str(target.get("model_id") or ""),
+            "model_id": model_id_str,
             "runtime_id": str(target.get("runtime_id") or ""),
             "hardware_signature": str(target.get("hardware_signature") or ""),
             "role_id": str(campaign.get("role_id") or (dossier.get("role_spec") or {}).get("role_id") or ""),
             "mode": str(dossier.get("mode") or "remote"),
             "settings_hash": str(target.get("settings_hash") or ""),
-            "settings_json": json.dumps(target.get("settings") or {}, sort_keys=True),
+            "settings_json": json.dumps(settings_obj, sort_keys=True),
             "verdict": str(verdict.get("verdict") or "UNKNOWN"),
             "promotion_eligible": 1 if verdict.get("promotion_eligible") else 0,
             "first_pass_accuracy": verdict.get("first_pass_accuracy"),
@@ -291,6 +624,15 @@ class IndexStore:
             "isolation_mode": str(isolation_mode) if isolation_mode is not None else None,
             "layer_preset": str(layer_preset) if layer_preset is not None else None,
             "harness_lift": float(harness_lift) if isinstance(harness_lift, (int, float)) else None,
+            "model_family": mq_meta["model_family"],
+            "arch_class": mq_meta["arch_class"],
+            "quant_recipe": mq_meta["quant_recipe"],
+            "quant_tier_bits": mq_meta["quant_tier_bits"],
+            "fit_regime_hint": mq_meta["fit_regime_hint"],
+            "timeout_rate": pathology["timeout_rate"],
+            "max_tool_retries": pathology["max_tool_retries"],
+            "memory_slices_json": json.dumps(pathology["memory_slices"]),
+            "integrity_flags_json": json.dumps(integrity_flags),
             "warnings_json": json.dumps(list(stab.get("warnings") or [])),
             "dossier_sha256": str(dossier.get("dossier_sha256") or ""),
             "samples_json": json.dumps(samples),
@@ -307,6 +649,8 @@ class IndexStore:
                     completion_tokens, thinking_tokens, schema_enforcement_mode,
                     used_output_schema_count, eval_layer, tool_surface, tool_protocol,
                     harness_id, harness_version, isolation_mode, layer_preset, harness_lift,
+                    model_family, arch_class, quant_recipe, quant_tier_bits, fit_regime_hint,
+                    timeout_rate, max_tool_retries, memory_slices_json, integrity_flags_json,
                     warnings_json, dossier_sha256, samples_json
                 ) VALUES (
                     :run_id, :run_dir, :recorded_at, :model_id, :runtime_id, :hardware_signature,
@@ -317,6 +661,8 @@ class IndexStore:
                     :completion_tokens, :thinking_tokens, :schema_enforcement_mode,
                     :used_output_schema_count, :eval_layer, :tool_surface, :tool_protocol,
                     :harness_id, :harness_version, :isolation_mode, :layer_preset, :harness_lift,
+                    :model_family, :arch_class, :quant_recipe, :quant_tier_bits, :fit_regime_hint,
+                    :timeout_rate, :max_tool_retries, :memory_slices_json, :integrity_flags_json,
                     :warnings_json, :dossier_sha256, :samples_json
                 )
                 ON CONFLICT(run_id) DO UPDATE SET
@@ -353,6 +699,15 @@ class IndexStore:
                     isolation_mode=excluded.isolation_mode,
                     layer_preset=excluded.layer_preset,
                     harness_lift=excluded.harness_lift,
+                    model_family=excluded.model_family,
+                    arch_class=excluded.arch_class,
+                    quant_recipe=excluded.quant_recipe,
+                    quant_tier_bits=excluded.quant_tier_bits,
+                    fit_regime_hint=excluded.fit_regime_hint,
+                    timeout_rate=excluded.timeout_rate,
+                    max_tool_retries=excluded.max_tool_retries,
+                    memory_slices_json=excluded.memory_slices_json,
+                    integrity_flags_json=excluded.integrity_flags_json,
                     warnings_json=excluded.warnings_json,
                     dossier_sha256=excluded.dossier_sha256,
                     samples_json=excluded.samples_json
@@ -440,6 +795,8 @@ class IndexStore:
             item["settings"] = json.loads(item.pop("settings_json") or "{}")
             item["samples"] = json.loads(item.pop("samples_json") or "[]")
             item["pack_ids"] = json.loads(item.pop("pack_ids_json", "[]") or "[]")
+            item["memory_slices"] = json.loads(item.pop("memory_slices_json", "[]") or "[]")
+            item["integrity_flags"] = json.loads(item.pop("integrity_flags_json", "[]") or "[]")
             item["warnings"] = json.loads(item.pop("warnings_json", "[]") or "[]")
             item["promotion_eligible"] = bool(item["promotion_eligible"])
             if item.get("tps_sla_enforced") is not None:
@@ -497,6 +854,8 @@ class IndexStore:
             d = dict(r)
             d["settings"] = json.loads(d.pop("settings_json") or "{}")
             d["pack_ids"] = json.loads(d.pop("pack_ids_json", "[]") or "[]")
+            d["memory_slices"] = json.loads(d.pop("memory_slices_json", "[]") or "[]")
+            d["integrity_flags"] = json.loads(d.pop("integrity_flags_json", "[]") or "[]")
             d["warnings"] = json.loads(d.pop("warnings_json", "[]") or "[]")
             d.pop("samples_json", None)
             d["promotion_eligible"] = bool(d["promotion_eligible"])

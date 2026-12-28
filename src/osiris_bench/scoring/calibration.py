@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
+
+import yaml
 
 from osiris_bench.constants import canonical_sha256, utc_now
 
@@ -404,4 +408,135 @@ def compute_paired_ablation(
         "wall_ms_delta": round(cand_ms - base_ms, 2),
         "low_repeat_power": bool(reps_seen < 3 and (fixed or regressed)),
         "per_probe": per_probe,
+    }
+
+
+def load_class_priors_rollup(
+    runs_dir: Path | str | None = None,
+    priors_path: Path | None = None,
+) -> dict[str, Any]:
+    """Load declarative architecture priors alongside compact empirical calibration/ablation summaries.
+
+    Keeps ``theoretical_prior`` (YAML defaults) strictly separated from ``empirical``
+    (observed receipt summaries without bulky ``per_probe`` arrays).
+    """
+    from osiris_bench.config.resolver import PRIORS_PATH
+
+    target_priors = Path(priors_path) if priors_path is not None else PRIORS_PATH
+    default_rule = "Observed local evidence in osiris.sqlite3 always overrides theoretical priors."
+    theoretical_prior: dict[str, Any] = {
+        "epistemic_tag": "theoretical_prior",
+        "source": target_priors.name,
+        "schema_version": None,
+        "precedence_rule": default_rule,
+        "attention_families": {},
+        "kv_cache_policy": {},
+        "quantization_floors": [],
+        "model_families": {},
+        "available": False,
+    }
+    try:
+        raw_priors = yaml.safe_load(target_priors.read_text(encoding="utf-8"))
+        if not isinstance(raw_priors, dict):
+            raise ValueError(f"Expected mapping in {target_priors.name}")
+        theoretical_prior.update(
+            {
+                "epistemic_tag": str(raw_priors.get("epistemic_tag") or "theoretical_prior"),
+                "schema_version": raw_priors.get("schema_version"),
+                "precedence_rule": str(raw_priors.get("precedence_rule") or default_rule),
+                "attention_families": dict(raw_priors.get("attention_families") or {}),
+                "kv_cache_policy": dict(raw_priors.get("kv_cache_policy") or {}),
+                "quantization_floors": list(raw_priors.get("quantization_floors") or []),
+                "model_families": dict(raw_priors.get("model_families") or {}),
+                "available": True,
+            }
+        )
+    except Exception as exc:
+        theoretical_prior["error"] = f"{type(exc).__name__}: {exc}"
+
+    calibrations: list[dict[str, Any]] = []
+    ablations: list[dict[str, Any]] = []
+    warnings: list[str] = []
+
+    if runs_dir is not None:
+        root = Path(runs_dir)
+        if root.is_dir():
+            for cal_path in sorted(root.glob("calibration_v2_*.json")):
+                try:
+                    raw = json.loads(cal_path.read_text(encoding="utf-8"))
+                    if not isinstance(raw, dict):
+                        raise ValueError("Expected JSON object")
+                    calibrations.append(
+                        {
+                            "file": cal_path.name,
+                            "epistemic_tag": "empirical_receipt",
+                            "schema_version": raw.get("schema_version"),
+                            "generated_at": raw.get("generated_at"),
+                            "total_runs_scanned": raw.get("total_runs_scanned"),
+                            "total_probes": raw.get("total_probes"),
+                            "status_counts": dict(raw.get("status_counts") or {}),
+                            "median_thinking_tokens": raw.get("median_thinking_tokens"),
+                            "median_thinking_tokens_positive": raw.get("median_thinking_tokens_positive"),
+                            "effort_ratio_baseline": raw.get("effort_ratio_baseline"),
+                            "thinking_tokens_coverage": raw.get("thinking_tokens_coverage"),
+                            "tier_summary": dict(raw.get("tier_summary") or {}),
+                            "pack_summary": dict(raw.get("pack_summary") or {}),
+                        }
+                    )
+                except Exception as exc:
+                    warnings.append(f"{cal_path.name}: {type(exc).__name__}: {exc}")
+
+            for abl_path in sorted(root.glob("ablation_*.json")):
+                try:
+                    raw = json.loads(abl_path.read_text(encoding="utf-8"))
+                    if not isinstance(raw, dict):
+                        raise ValueError("Expected JSON object")
+                    compact_comps: list[dict[str, Any]] = []
+                    for comp in raw.get("comparisons") or []:
+                        if not isinstance(comp, dict):
+                            continue
+                        slim = {k: v for k, v in comp.items() if k != "per_probe"}
+                        if isinstance(comp.get("per_probe"), list):
+                            slim["per_probe_count"] = len(comp["per_probe"])
+                        compact_comps.append(slim)
+                    compact_conds = [
+                        {
+                            "label": c.get("label"),
+                            "run_id": c.get("run_id"),
+                            "ok": c.get("ok"),
+                            "verdict": c.get("verdict"),
+                            "eval_context": c.get("eval_context"),
+                        }
+                        for c in (raw.get("conditions") or [])
+                        if isinstance(c, dict)
+                    ]
+                    ablations.append(
+                        {
+                            "file": abl_path.name,
+                            "epistemic_tag": "empirical_receipt",
+                            "schema_version": raw.get("schema_version"),
+                            "model_id": raw.get("model_id"),
+                            "role_id": raw.get("role_id"),
+                            "repetitions": raw.get("repetitions"),
+                            "ok": raw.get("ok"),
+                            "conditions": compact_conds,
+                            "comparisons": compact_comps,
+                        }
+                    )
+                except Exception as exc:
+                    warnings.append(f"{abl_path.name}: {type(exc).__name__}: {exc}")
+
+    return {
+        "epistemic_separation": (
+            "theoretical_prior holds declarative defaults from architecture_priors.yaml; "
+            "empirical holds compact observed receipt summaries from calibration and ablation files."
+        ),
+        "theoretical_prior": theoretical_prior,
+        "empirical": {
+            "epistemic_tag": "empirical_receipt",
+            "runs_dir_scanned": runs_dir is not None and Path(runs_dir).is_dir(),
+            "calibrations": calibrations,
+            "ablations": ablations,
+            "warnings": warnings,
+        },
     }

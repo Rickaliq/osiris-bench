@@ -10,6 +10,7 @@
   --text: #e6ebf2; --muted: #8f9bb0; --accent: #6ea8fe;
   --ok: #4ade80; --ok-bg: #102b1c; --warn: #fbbf24; --warn-bg: #33260e;
   --err: #fb7185; --err-bg: #381420; --info: #38bdf8; --info-bg: #112a38;
+  --prior: #c4b5fd; --prior-bg: #241b3d; --prior-border: #6d4aff;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.45; }
@@ -17,37 +18,58 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple
 header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.75rem; margin-bottom: 1rem; }
 h1 { margin: 0; font-size: 1.45rem; letter-spacing: -0.02em; }
 .sub { color: var(--muted); font-size: 0.82rem; }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
-.kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.75rem 0.9rem; }
-.kpi .lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-.kpi .val { font-size: 1.35rem; font-weight: 700; margin-top: 0.15rem; font-variant-numeric: tabular-nums; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.72rem 0.88rem; }
+.kpi .lbl { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.kpi .val { font-size: 1.32rem; font-weight: 700; margin-top: 0.15rem; font-variant-numeric: tabular-nums; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.9rem; border-bottom: 1px solid var(--border); padding-bottom: 0.55rem; }
+.tab-btn { background: var(--panel); color: var(--muted); border: 1px solid var(--border); border-radius: 8px; padding: 0.45rem 0.82rem; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+.tab-btn:hover { color: var(--text); border-color: var(--accent); }
+.tab-btn.active { background: rgba(110, 168, 254, 0.14); color: var(--accent); border-color: var(--accent); }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+.gate-pills { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.75rem; }
+.gate-pill { background: var(--panel-2); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 0.28rem 0.72rem; font-size: 0.76rem; font-weight: 600; cursor: pointer; }
+.gate-pill.active { background: rgba(74, 222, 128, 0.12); color: var(--ok); border-color: var(--ok); }
+.gate-pill.flagged.active { background: var(--err-bg); color: var(--err); border-color: var(--err); }
 .filters { display: flex; flex-wrap: wrap; gap: 0.55rem; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.7rem; margin-bottom: 1rem; }
 input, select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 0.4rem 0.65rem; font-size: 0.84rem; }
 input[type=search] { flex: 1; min-width: 220px; }
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.95rem; margin-bottom: 1rem; overflow-x: auto; }
 .panel h2 { margin: 0 0 0.65rem; font-size: 1rem; }
+.panel h3 { margin: 0.75rem 0 0.4rem; font-size: 0.9rem; }
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; margin-bottom: 0.65rem; }
 .panel-head h2 { margin: 0; }
+.prior-panel { border: 1px dashed var(--prior-border); background: linear-gradient(180deg, rgba(36, 27, 61, 0.32), var(--panel)); }
+.empirical-panel { border: 1px solid #1f6b47; background: linear-gradient(180deg, rgba(16, 43, 28, 0.32), var(--panel)); }
 .legend-row { display: flex; flex-wrap: wrap; gap: 0.9rem; font-size: 0.78rem; color: var(--muted); }
 .legend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0.6rem; }
 .legend-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.75rem; font-size: 0.8rem; }
 .legend-card p { margin: 0.3rem 0 0; color: var(--muted); }
-table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
-th, td { padding: 0.52rem 0.58rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
-th { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+th, td { padding: 0.5rem 0.55rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+th { color: var(--muted); font-size: 0.69rem; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
 tr.run-row { cursor: pointer; transition: background 0.12s; }
 tr.run-row:hover { background: rgba(110, 168, 254, 0.06); }
 tr.detail-row td { background: #0e131c; padding: 0.75rem 0.9rem; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pill { display: inline-block; padding: 0.14rem 0.5rem; border-radius: 999px; font-size: 0.69rem; font-weight: 700; white-space: nowrap; }
+.pill { display: inline-block; padding: 0.14rem 0.5rem; border-radius: 999px; font-size: 0.68rem; font-weight: 700; white-space: nowrap; }
 .pill.VERIFIED { background: var(--ok-bg); color: var(--ok); }
 .pill.OBSERVED_UNVERIFIED_RUNTIME { background: var(--info-bg); color: var(--info); }
 .pill.APPLIED_UNVERIFIED { background: var(--warn-bg); color: var(--warn); }
 .pill.FAILED { background: var(--err-bg); color: var(--err); }
-.tag { display: inline-block; padding: 0.08rem 0.38rem; border-radius: 5px; font-size: 0.68rem; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); margin-top: 0.15rem; }
+.badge { display: inline-block; padding: 0.14rem 0.48rem; border-radius: 6px; font-size: 0.67rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; }
+.badge.theoretical { background: var(--prior-bg); color: var(--prior); border: 1px dashed var(--prior-border); }
+.badge.empirical { background: var(--ok-bg); color: var(--ok); border: 1px solid #1f6b47; }
+.badge.deterministic { background: var(--err-bg); color: var(--err); border: 1px solid #9f2947; }
+.badge.heuristic { background: var(--warn-bg); color: var(--warn); border: 1px dashed #8a6418; }
+.badge.matched { background: var(--ok-bg); color: var(--ok); border: 1px solid #1f6b47; }
+.badge.unmatched { background: var(--warn-bg); color: var(--warn); border: 1px dashed #8a6418; }
+.tag { display: inline-block; padding: 0.08rem 0.38rem; border-radius: 5px; font-size: 0.67rem; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); margin-top: 0.15rem; margin-right: 0.2rem; }
 .tag.warn { color: var(--warn); border-color: #6b4e16; background: var(--warn-bg); }
+.tag.flag { color: var(--err); border-color: #9f2947; background: var(--err-bg); }
 .scatter { width: 100%; height: 290px; background: #0e131c; border-radius: 8px; border: 1px solid var(--border); }
-.empty { color: var(--muted); text-align: center; padding: 2rem; }
+.empty { color: var(--muted); text-align: center; padding: 1.6rem; }
 details summary { cursor: pointer; font-weight: 600; font-size: 0.92rem; color: var(--text); list-style: none; }
 details summary::-webkit-details-marker { display: none; }
 details summary::before { content: "▸ "; color: var(--accent); }
@@ -58,8 +80,13 @@ details[open] summary::before { content: "▾ "; }
 .ref-card ul { margin: 0.35rem 0 0; padding-left: 1.1rem; color: var(--muted); }
 .ok-txt { color: var(--ok); font-weight: 600; }
 .err-txt { color: var(--err); font-weight: 600; }
-.warn-box { background: var(--warn-bg); border: 1px solid #6b4e16; color: var(--warn); border-radius: 6px; padding: 0.45rem 0.65rem; font-size: 0.78rem; margin-bottom: 0.6rem; }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; }
+.warn-txt { color: var(--warn); font-weight: 600; }
+.warn-box { background: var(--warn-bg); border: 1px dashed #8a6418; color: var(--warn); border-radius: 6px; padding: 0.45rem 0.65rem; font-size: 0.78rem; margin-bottom: 0.5rem; }
+.integrity-box { background: var(--err-bg); border: 1px solid #9f2947; color: var(--err); border-radius: 6px; padding: 0.45rem 0.65rem; font-size: 0.78rem; margin-bottom: 0.5rem; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; }
+.cell-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px; padding: 0.75rem 0.85rem; margin-bottom: 0.75rem; overflow-x: auto; }
+.cell-card h3 { margin: 0 0 0.35rem; font-size: 0.9rem; }
+.slice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.65rem; margin-top: 0.6rem; }
 </style>
 </head>
 <body>
@@ -75,7 +102,7 @@ details[open] summary::before { content: "▾ "; }
   <section class="kpis" id="kpis"></section>
 
   <section class="filters">
-    <input type="search" id="q" placeholder="Filter by model, runtime, role, pack, or run ID...">
+    <input type="search" id="q" placeholder="Filter by model, family, quant, runtime, role, pack, or run ID...">
     <select id="hwFilter"><option value="">All hardware</option></select>
     <select id="layerFilter"><option value="">All eval layers</option></select>
     <select id="surfaceFilter"><option value="">All tool surfaces</option></select>
@@ -89,26 +116,109 @@ details[open] summary::before { content: "▾ "; }
     </select>
   </section>
 
-  <section class="panel">
-    <div class="panel-head">
-      <h2>Accuracy vs Decode Throughput (tok/s)</h2>
-      <div class="legend-row">
-        <span>● streaming / reported</span>
-        <span>◆ duration_api_ms</span>
-        <span>■ wall_clock_ms (advisory)</span>
-      </div>
-    </div>
-    <svg id="chart" class="scatter" viewBox="0 0 900 290" preserveAspectRatio="xMidYMid meet"></svg>
-    <div class="sub" style="margin-top:0.45rem">Note: Timing bases are not directly comparable across shapes; identical coordinates receive slight vertical jitter so stacked points stay clickable/hoverable.</div>
-  </section>
+  <nav class="tabs" role="tablist" aria-label="Explorer Views">
+    <button type="button" class="tab-btn active" role="tab" data-tab="gate" aria-selected="true">Verdict &amp; Integrity Gate</button>
+    <button type="button" class="tab-btn" role="tab" data-tab="quant" aria-selected="false">Quant Retention Matrix</button>
+    <button type="button" class="tab-btn" role="tab" data-tab="split" aria-selected="false">Harness vs. Quant Split</button>
+    <button type="button" class="tab-btn" role="tab" data-tab="priors" aria-selected="false">Class Priors &amp; Pathology</button>
+    <button type="button" class="tab-btn" role="tab" data-tab="runs" aria-selected="false">All Runs &amp; Scatter</button>
+  </nav>
 
-  <section class="panel">
-    <div class="panel-head">
-      <h2>Indexed Runs</h2>
-      <div class="sub">Click any row to inspect per-probe pass/fail results, timing basis, and warnings.</div>
-    </div>
-    <div id="tableWrap"></div>
-  </section>
+  <div id="tab-gate" class="tab-panel active" role="tabpanel">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Verdict &amp; Integrity Gate</h2>
+        <div class="legend-row">
+          <span class="badge deterministic">Deterministic Integrity Flag</span>
+          <span class="badge heuristic">Heuristic / Advisory Warning</span>
+        </div>
+      </div>
+      <div class="sub" id="gateNote" style="margin-bottom:0.65rem"></div>
+      <div class="gate-pills" id="gatePills"></div>
+      <div id="gateWrap"></div>
+    </section>
+  </div>
+
+  <div id="tab-quant" class="tab-panel" role="tabpanel">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Quant Retention Matrix</h2>
+        <div class="sub">Grouped by (model_family, role_id, hardware_signature); deltas compare against highest-VERIFIED reference in each cell.</div>
+      </div>
+      <div id="quantWrap"></div>
+    </section>
+  </div>
+
+  <div id="tab-split" class="tab-panel" role="tabpanel">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Eval Layer Summary</h2>
+        <div class="sub">Separates bare_model baselines from layered/hooked runtimes.</div>
+      </div>
+      <div id="layerSummaryWrap"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Harness Deltas (Same Model / Hardware / Role)</h2>
+        <div class="sub">Compare eval_layer or harness_id changes on the exact same model; check <code>pack_set_matched</code>.</div>
+      </div>
+      <div id="harnessDeltaWrap"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Quant Deltas (Same Family / Role / Hardware / Layer / Harness)</h2>
+        <div class="sub">Compare quant recipes inside matched layer &amp; harness strata; check <code>pack_set_matched</code>.</div>
+      </div>
+      <div id="quantDeltaWrap"></div>
+    </section>
+  </div>
+
+  <div id="tab-priors" class="tab-panel" role="tabpanel">
+    <section class="panel prior-panel">
+      <div class="panel-head">
+        <h2>Architecture Class Priors</h2>
+        <span class="badge theoretical">theoretical_prior</span>
+      </div>
+      <div id="priorsWrap"></div>
+    </section>
+    <section class="panel empirical-panel">
+      <div class="panel-head">
+        <h2>Empirical Calibration &amp; Ablation Summaries</h2>
+        <span class="badge empirical">empirical_receipt</span>
+      </div>
+      <div id="empiricalWrap"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Pathology &amp; Memory-Slice Rollup</h2>
+        <span class="badge empirical">empirical_receipt</span>
+      </div>
+      <div id="pathologyWrap"></div>
+    </section>
+  </div>
+
+  <div id="tab-runs" class="tab-panel" role="tabpanel">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Accuracy vs Decode Throughput (tok/s)</h2>
+        <div class="legend-row">
+          <span>● streaming / reported</span>
+          <span>◆ duration_api_ms</span>
+          <span>■ wall_clock_ms (advisory)</span>
+        </div>
+      </div>
+      <svg id="chart" class="scatter" viewBox="0 0 900 290" preserveAspectRatio="xMidYMid meet"></svg>
+      <div class="sub" style="margin-top:0.45rem">Note: Timing bases are not directly comparable across shapes; identical coordinates receive slight vertical jitter so stacked points stay clickable/hoverable.</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Indexed Runs</h2>
+        <div class="sub">Click any row to inspect per-probe pass/fail results, deterministic integrity flags, timing basis, and advisory warnings.</div>
+      </div>
+      <div id="tableWrap"></div>
+    </section>
+  </div>
 
   <section class="panel">
     <h2>Verdict Semantics</h2>
@@ -137,12 +247,14 @@ $("meta").textContent = `Generated ${DATA.generated_at} · ${DATA.summary.total_
 
 const kpis = [
   ["Total Runs", DATA.summary.total_runs],
-  ["VERIFIED", DATA.summary.verified_runs],
+  ["VERIFIED Eligible", DATA.summary.verified_eligible_runs ?? (DATA.verdict_integrity_gate?.verified_eligible?.count ?? 0)],
+  ["VERIFIED Total", DATA.summary.verified_runs],
   ["Remote Observed", DATA.summary.observed_remote_runs],
   ["Applied Unverified", DATA.summary.unverified_runs],
   ["Failed", DATA.summary.failed_runs],
+  ["Integrity Flagged", DATA.summary.integrity_flagged_runs ?? (DATA.verdict_integrity_gate?.integrity_flagged?.count ?? 0)],
 ];
-$("kpis").innerHTML = kpis.map(([l, v]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val">${v}</div></div>`).join("");
+$("kpis").innerHTML = kpis.map(([l, v]) => `<div class="kpi"><div class="lbl">${esc(l)}</div><div class="val">${esc(v)}</div></div>`).join("");
 
 for (const hw of DATA.hardware_signatures) {
   const o = document.createElement("option"); o.value = hw; o.textContent = hw; $("hwFilter").appendChild(o);
@@ -187,9 +299,15 @@ $("packsRef").innerHTML = packMeta.map((p) =>
 ).join("");
 
 const expanded = new Set();
+let activeGateView = (DATA.verdict_integrity_gate && DATA.verdict_integrity_gate.default_view) || "verified_eligible";
 
-function fmtNum(v, digits = 1) {
-  return v != null ? Number(v).toFixed(digits) : "—";
+function fmtNum(v, digits = 1) { return v != null ? Number(v).toFixed(digits) : "—"; }
+function fmtPct(v) { return v != null ? `${(Number(v) * 100).toFixed(1)}%` : "—"; }
+function fmtDelta(v) {
+  if (v == null) return "—";
+  const pct = Number(v) * 100;
+  const cls = pct > 0 ? "ok-txt" : (pct < 0 ? "err-txt" : "sub");
+  return `<span class="${cls}">${pct > 0 ? "+" : ""}${pct.toFixed(1)}%</span>`;
 }
 function fmtTokens(r) {
   if (r.prompt_tokens == null && r.completion_tokens == null) return "—";
@@ -197,20 +315,44 @@ function fmtTokens(r) {
   const c = r.completion_tokens != null ? Number(r.completion_tokens).toLocaleString() : "?";
   return `${p} / ${c}`;
 }
-function fmtCost(v) {
-  return v != null ? `$${Number(v).toFixed(4)}` : "—";
-}
-function fmtDuration(ms) {
-  return ms != null ? `${(Number(ms) / 1000).toFixed(1)}s` : "—";
-}
+function fmtCost(v) { return v != null ? `$${Number(v).toFixed(4)}` : "—"; }
+function fmtDuration(ms) { return ms != null ? `${(Number(ms) / 1000).toFixed(1)}s` : "—"; }
 function basisLabel(r) {
   const b = r.tps_basis || "reported";
   const adv = r.tps_sla_enforced === false;
   return `<div class="tag${adv ? " warn" : ""}">${esc(b)}${adv ? " · advisory" : ""}</div>`;
 }
-function detailHtml(r) {
-  const warns = (r.warnings || []).map((w) => `<div class="warn-box">⚠ ${esc(w)}</div>`).join("");
+function isVerifiedEligible(r) {
+  return r.verdict === "VERIFIED" && Boolean(r.promotion_eligible) && !Boolean(r.has_integrity_flag);
+}
+function getFilteredRuns() {
+  const q = $("q").value.trim().toLowerCase();
+  const hw = $("hwFilter").value;
+  const el = $("layerFilter").value;
+  const ts = $("surfaceFilter").value;
+  const role = $("roleFilter").value;
+  const verdict = $("verdictFilter").value;
+  return DATA.runs.filter((r) => {
+    if (hw && r.hardware_signature !== hw) return false;
+    if (el && (r.eval_layer || "unspecified") !== el) return false;
+    if (ts && (r.tool_surface || "unspecified") !== ts) return false;
+    if (role && r.role_id !== role) return false;
+    if (verdict && r.verdict !== verdict) return false;
+    const hay = `${r.model_id} ${r.model_family || ""} ${r.quant_recipe || ""} ${r.fit_regime_hint || ""} ${r.runtime_id} ${r.role_id} ${r.run_id} ${r.hardware_signature} ${r.eval_layer || ""} ${r.tool_surface || ""} ${r.tool_protocol || ""} ${r.harness_id || ""} ${(r.pack_ids || []).join(" ")} ${(r.memory_slices || []).join(" ")}`.toLowerCase();
+    if (q && !hay.includes(q)) return false;
+    return true;
+  });
+}
+
+function detailHtml(r, colspan = 11) {
+  const intFlags = (r.integrity_flags || []).map((f) =>
+    `<div class="integrity-box"><span class="badge deterministic">Deterministic</span> <strong>${esc(f.code || "integrity_flag")}</strong>: ${esc(f.detail || "")}</div>`
+  ).join("");
+  const warns = (r.warnings || []).map((w) =>
+    `<div class="warn-box"><span class="badge heuristic">Advisory Warning</span> ${esc(w)}</div>`
+  ).join("");
   const cross = r.cross_probe_tps_cv_pct != null ? ` · Cross-probe TPS spread: ${fmtNum(r.cross_probe_tps_cv_pct)}% (heterogeneous prompts)` : "";
+  const memSlices = (r.memory_slices || []).length ? ` · Memory slices: ${(r.memory_slices || []).map((s) => `<span class="tag">${esc(s)}</span>`).join("")}` : "";
   const probes = r.probe_results || [];
   const pRows = probes.map((p) => `<tr>
     <td class="mono">${esc(p.pack_id)}</td>
@@ -222,11 +364,16 @@ function detailHtml(r) {
     <td class="num">${fmtDuration(p.total_ms)}</td>
     <td class="num">${p.prompt_tokens != null ? Number(p.prompt_tokens).toLocaleString() : "—"} / ${p.completion_tokens != null ? Number(p.completion_tokens).toLocaleString() : "—"}</td>
   </tr>`).join("");
-  return `<tr class="detail-row"><td colspan="11">
+  return `<tr class="detail-row"><td colspan="${colspan}">
+    ${intFlags}
     ${warns}
     <div class="sub" style="margin-bottom:0.5rem">
-      Run ID: <span class="mono">${esc(r.run_id)}</span> · Packs: ${(r.pack_ids || []).map((x) => `<code>${esc(x)}</code>`).join(", ") || "—"}
-      · Duration: ${fmtDuration(r.total_ms)} · Cost: ${fmtCost(r.cost_usd)}${cross}
+      Run ID: <span class="mono">${esc(r.run_id)}</span> · Family: <code>${esc(r.model_family || "—")}</code> (${esc(r.arch_class || "—")})
+      · Quant: <code>${esc(r.quant_recipe || "—")}</code> (${r.quant_tier_bits != null ? fmtNum(r.quant_tier_bits, 2) + " bpw" : "—"})
+      · Fit: <code>${esc(r.fit_regime_hint || "—")}</code> · Packs: ${(r.pack_ids || []).map((x) => `<code>${esc(x)}</code>`).join(", ") || "—"}
+      · Duration: ${fmtDuration(r.total_ms)} · Thinking tok: ${r.thinking_tokens != null ? esc(r.thinking_tokens) : "—"} (${r.wall_ms_per_thinking_token != null ? fmtNum(r.wall_ms_per_thinking_token, 1) + " ms/tok" : "—"})
+      · Timeout rate: ${r.timeout_rate != null ? fmtPct(r.timeout_rate) : "—"} · Max tool retries: ${r.max_tool_retries != null ? esc(r.max_tool_retries) : "—"}
+      · Cost: ${fmtCost(r.cost_usd)}${cross}${memSlices}
     </div>
     ${probes.length ? `<table>
       <thead><tr><th>Pack</th><th>Probe</th><th class="num">Rep</th><th>Result</th><th>Detail</th><th class="num">tok/s</th><th class="num">Time</th><th class="num">In / Out tok</th></tr></thead>
@@ -235,65 +382,218 @@ function detailHtml(r) {
   </td></tr>`;
 }
 
-function render() {
-  const q = $("q").value.trim().toLowerCase();
-  const hw = $("hwFilter").value;
-  const el = $("layerFilter").value;
-  const ts = $("surfaceFilter").value;
-  const role = $("roleFilter").value;
-  const verdict = $("verdictFilter").value;
-  const rows = DATA.runs.filter((r) => {
-    if (hw && r.hardware_signature !== hw) return false;
-    if (el && (r.eval_layer || "unspecified") !== el) return false;
-    if (ts && (r.tool_surface || "unspecified") !== ts) return false;
-    if (role && r.role_id !== role) return false;
-    if (verdict && r.verdict !== verdict) return false;
-    const hay = `${r.model_id} ${r.runtime_id} ${r.role_id} ${r.run_id} ${r.hardware_signature} ${r.eval_layer || ""} ${r.tool_surface || ""} ${r.tool_protocol || ""} ${r.harness_id || ""} ${(r.pack_ids || []).join(" ")}`.toLowerCase();
-    if (q && !hay.includes(q)) return false;
-    return true;
-  });
-
+function buildRunsTable(container, rows) {
   if (!rows.length) {
-    $("tableWrap").innerHTML = `<div class="empty">No matching benchmark runs.</div>`;
-    $("chart").innerHTML = `<text x="450" y="145" text-anchor="middle" fill="#8f9bb0" font-size="14">No data to plot</text>`;
+    container.innerHTML = `<div class="empty">No matching benchmark runs.</div>`;
     return;
   }
-
-  $("tableWrap").innerHTML = `<table>
+  container.innerHTML = `<table>
     <thead><tr>
-      <th>Model</th><th>Role</th><th>Layer / Surface</th><th>Runtime</th><th>Hardware</th>
+      <th>Model / Quant</th><th>Role</th><th>Layer / Surface</th><th>Runtime</th><th>Hardware</th>
       <th class="num">Probes</th><th class="num">First-Pass</th>
       <th class="num">Decode tok/s</th><th class="num">Repeat CV%</th>
-      <th class="num">Tokens (In/Out)</th><th>Verdict</th>
+      <th class="num">Tokens (In/Out)</th><th>Verdict &amp; Signals</th>
     </tr></thead>
     <tbody>${rows.map((r) => {
       const packsTitle = esc((r.pack_ids || []).join(", "));
       const isOpen = expanded.has(r.run_id);
       const liftTag = r.harness_lift != null && r.harness_lift !== 0 ? `<div class="sub">lift: ${(r.harness_lift * 100).toFixed(1)}%</div>` : "";
+      const flagBadge = r.has_integrity_flag ? `<span class="tag flag">flag×${r.integrity_flags.length}</span>` : "";
+      const warnBadge = (r.warnings || []).length ? `<span class="tag warn">adv×${r.warnings.length}</span>` : "";
+      const promoBadge = r.verdict === "VERIFIED" ? `<span class="tag">${r.promotion_eligible ? "eligible" : "not eligible"}</span>` : "";
       return `<tr class="run-row" data-run-id="${esc(r.run_id)}">
-        <td><strong>${esc(r.model_id)}</strong><div class="sub mono">${esc(r.run_id)}</div></td>
+        <td><strong>${esc(r.model_id)}</strong><div class="sub mono">${esc(r.model_family || "—")} · ${esc(r.quant_recipe || "unquantized/remote")} · ${esc(r.fit_regime_hint || "—")}</div><div class="sub mono">${esc(r.run_id)}</div></td>
         <td title="${esc((rolesMeta[r.role_id] || {}).description || "")}">${esc(r.role_id)}</td>
-        <td><span class="tag">${esc(r.eval_layer || "unspecified")}</span><div class="sub mono">${esc(r.tool_surface || "unspecified")} · ${esc(r.tool_protocol || "unspecified")}</div></td>
+        <td><span class="tag">${esc(r.eval_layer || "unspecified")}</span><div class="sub mono">${esc(r.tool_surface || "unspecified")} · ${esc(r.harness_id || "unspecified")}</div></td>
         <td>${esc(r.runtime_id)} <span class="sub">(${esc(r.mode)})</span></td>
         <td class="mono">${esc(r.hardware_signature)}</td>
         <td class="num" title="${packsTitle}">${esc(r.probe_count ?? r.sample_count)}<div class="sub">${(r.pack_ids || []).length || "?"} pack(s)</div></td>
-        <td class="num">${r.first_pass_accuracy != null ? (r.first_pass_accuracy * 100).toFixed(1) + "%" : "—"}${liftTag}</td>
+        <td class="num">${fmtPct(r.first_pass_accuracy)}${liftTag}</td>
         <td class="num">${fmtNum(r.avg_decode_tps)}${basisLabel(r)}</td>
         <td class="num" title="Per-probe CV across repetitions (— when repetitions=1)">${r.tps_cv_pct != null ? fmtNum(r.tps_cv_pct) + "%" : "—"}</td>
         <td class="num">${fmtTokens(r)}${r.cost_usd != null ? `<div class="sub">${fmtCost(r.cost_usd)}</div>` : ""}</td>
-        <td><span class="pill ${esc(r.verdict)}">${esc(r.verdict)}</span><div class="sub">${esc(r.recorded_at)}</div></td>
-      </tr>${isOpen ? detailHtml(r) : ""}`;
+        <td><span class="pill ${esc(r.verdict)}">${esc(r.verdict)}</span><div>${promoBadge}${flagBadge}${warnBadge}</div><div class="sub">${esc(r.recorded_at)}</div></td>
+      </tr>${isOpen ? detailHtml(r, 11) : ""}`;
     }).join("")}</tbody>
   </table>`;
-
-  $("tableWrap").querySelectorAll("tr.run-row").forEach((tr) => {
+  container.querySelectorAll("tr.run-row").forEach((tr) => {
     tr.addEventListener("click", () => {
       const id = tr.getAttribute("data-run-id");
       if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
       render();
     });
   });
+}
 
+function renderGate(rows) {
+  const gate = DATA.verdict_integrity_gate || {};
+  $("gateNote").textContent = gate.note || "";
+  const defs = [
+    ["verified_eligible", "VERIFIED + eligible", (r) => isVerifiedEligible(r), ""],
+    ["verified_not_eligible", "VERIFIED (not eligible / flagged)", (r) => r.verdict === "VERIFIED" && !isVerifiedEligible(r), ""],
+    ["observed_unverified", "Observed remote", (r) => r.verdict === "OBSERVED_UNVERIFIED_RUNTIME", ""],
+    ["applied_unverified", "Applied unverified", (r) => r.verdict === "APPLIED_UNVERIFIED", ""],
+    ["failed", "FAILED", (r) => r.verdict === "FAILED", ""],
+    ["integrity_flagged", "Integrity flagged", (r) => Boolean(r.has_integrity_flag), "flagged"],
+    ["all", "All filtered", () => true, ""],
+  ];
+  $("gatePills").innerHTML = defs.map(([key, label, fn, extra]) => {
+    const cnt = rows.filter(fn).length;
+    return `<button type="button" class="gate-pill ${extra} ${activeGateView === key ? "active" : ""}" data-gate="${key}">${esc(label)} (${cnt})</button>`;
+  }).join("");
+  $("gatePills").querySelectorAll(".gate-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeGateView = btn.getAttribute("data-gate");
+      render();
+    });
+  });
+  const chosen = defs.find(([k]) => k === activeGateView) || defs[0];
+  buildRunsTable($("gateWrap"), rows.filter(chosen[2]));
+}
+
+function renderQuantMatrix(filteredIds) {
+  const matrix = DATA.quant_retention_matrix || [];
+  const cards = [];
+  for (const cell of matrix) {
+    const entries = (cell.entries || []).filter((e) => filteredIds.has(e.run_id));
+    if (!entries.length) continue;
+    const refText = cell.has_verified_reference
+      ? `VERIFIED ref: <code>${esc(cell.reference_run_id)}</code> (${esc(cell.reference_quant_recipe || "—")}, ${fmtPct(cell.reference_fpa)})`
+      : `<span class="warn-txt">No VERIFIED reference in this cell</span>`;
+    cards.push(`<div class="cell-card">
+      <h3><code>${esc(cell.model_family)}</code> · ${esc(cell.role_id)} · <span class="mono sub">${esc(cell.hardware_signature)}</span></h3>
+      <div class="sub" style="margin-bottom:0.45rem">${refText}</div>
+      <table>
+        <thead><tr><th>Model</th><th>Quant / Bits</th><th>Fit Regime</th><th>Layer</th><th class="num">First-Pass</th><th class="num">Δ vs VERIFIED</th><th class="num">Harness Lift</th><th class="num">ms / think tok</th><th>Verdict</th></tr></thead>
+        <tbody>${entries.map((e) => `<tr>
+          <td><strong>${esc(e.model_id)}</strong><div class="sub mono">${esc(e.run_id)}</div></td>
+          <td class="mono">${esc(e.quant_recipe || "—")} <span class="sub">(${e.quant_tier_bits != null ? fmtNum(e.quant_tier_bits, 2) : "—"})</span></td>
+          <td class="mono">${esc(e.fit_regime_hint || "—")}</td>
+          <td><span class="tag">${esc(e.eval_layer || "unspecified")}</span></td>
+          <td class="num">${fmtPct(e.first_pass_accuracy)}</td>
+          <td class="num">${fmtDelta(e.fpa_delta_vs_ref)}</td>
+          <td class="num">${e.harness_lift != null ? fmtDelta(e.harness_lift) : "—"}</td>
+          <td class="num">${e.wall_ms_per_thinking_token != null ? fmtNum(e.wall_ms_per_thinking_token, 1) : "—"}</td>
+          <td><span class="pill ${esc(e.verdict)}">${esc(e.verdict)}</span>${e.has_integrity_flag ? `<span class="tag flag">flag</span>` : ""}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+    </div>`);
+  }
+  $("quantWrap").innerHTML = cards.length ? cards.join("") : `<div class="empty">No matching matrix cells.</div>`;
+}
+
+function renderSplit(filteredIds) {
+  const split = DATA.harness_vs_quant_split || {};
+  const ls = split.eval_layer_summary || {};
+  const lsRows = Object.entries(ls).map(([el, s]) => `<tr>
+    <td><span class="tag">${esc(el)}</span></td>
+    <td class="num">${esc(s.run_count)}</td>
+    <td class="num">${esc(s.verified_count)} (${esc(s.verified_eligible_count)} eligible)</td>
+    <td class="num">${esc(s.failed_count)}</td>
+    <td class="num">${fmtPct(s.avg_first_pass_accuracy)}</td>
+    <td class="num">${s.avg_harness_lift != null ? fmtDelta(s.avg_harness_lift) : "—"}</td>
+    <td class="num">${s.avg_wall_ms_per_thinking_token != null ? fmtNum(s.avg_wall_ms_per_thinking_token, 1) : "—"}</td>
+  </tr>`).join("");
+  $("layerSummaryWrap").innerHTML = lsRows
+    ? `<table><thead><tr><th>Eval Layer</th><th class="num">Runs</th><th class="num">VERIFIED</th><th class="num">FAILED</th><th class="num">Avg FPA</th><th class="num">Avg Lift</th><th class="num">Avg ms/think tok</th></tr></thead><tbody>${lsRows}</tbody></table>`
+    : `<div class="empty">No eval layer summary available.</div>`;
+
+  const hRows = (split.harness_deltas || []).filter((d) => filteredIds.has(d.baseline_run_id) && filteredIds.has(d.candidate_run_id));
+  $("harnessDeltaWrap").innerHTML = hRows.length
+    ? `<table><thead><tr><th>Model / Role</th><th>Baseline → Candidate Layer</th><th class="num">FPA</th><th class="num">Δ</th><th>Pack Set</th></tr></thead><tbody>${hRows.map((d) => `<tr>
+      <td><strong>${esc(d.model_id)}</strong><div class="sub">${esc(d.role_id)} · <span class="mono">${esc(d.hardware_signature)}</span></div></td>
+      <td class="mono">${esc(d.baseline_eval_layer)}/${esc(d.baseline_harness_id)} → ${esc(d.candidate_eval_layer)}/${esc(d.candidate_harness_id)}<div class="sub">${esc(d.baseline_run_id)} → ${esc(d.candidate_run_id)}</div></td>
+      <td class="num">${fmtPct(d.baseline_fpa)} → ${fmtPct(d.candidate_fpa)}</td>
+      <td class="num">${fmtDelta(d.fpa_delta)}</td>
+      <td><span class="badge ${d.pack_set_matched ? "matched" : "unmatched"}">${d.pack_set_matched ? "matched" : "unmatched"}</span></td>
+    </tr>`).join("")}</tbody></table>`
+    : `<div class="empty">No paired harness/layer deltas match the active filters.</div>`;
+
+  const qRows = (split.quant_deltas || []).filter((d) => filteredIds.has(d.baseline_run_id) && filteredIds.has(d.candidate_run_id));
+  $("quantDeltaWrap").innerHTML = qRows.length
+    ? `<table><thead><tr><th>Family / Role / Layer</th><th>Baseline → Candidate Quant</th><th class="num">FPA</th><th class="num">Δ</th><th>Pack Set</th></tr></thead><tbody>${qRows.map((d) => `<tr>
+      <td><strong>${esc(d.model_family)}</strong><div class="sub">${esc(d.role_id)} · ${esc(d.eval_layer)}/${esc(d.harness_id)} · <span class="mono">${esc(d.hardware_signature)}</span></div></td>
+      <td class="mono">${esc(d.baseline_quant_recipe || d.baseline_model_id)} → ${esc(d.candidate_quant_recipe || d.candidate_model_id)}<div class="sub">${esc(d.baseline_run_id)} → ${esc(d.candidate_run_id)}</div></td>
+      <td class="num">${fmtPct(d.baseline_fpa)} → ${fmtPct(d.candidate_fpa)}</td>
+      <td class="num">${fmtDelta(d.fpa_delta)}</td>
+      <td><span class="badge ${d.pack_set_matched ? "matched" : "unmatched"}">${d.pack_set_matched ? "matched" : "unmatched"}</span></td>
+    </tr>`).join("")}</tbody></table>`
+    : `<div class="empty">No matched-layer quant deltas (requires ≥2 distinct quant recipes/models sharing the same model_family, role_id, hardware_signature, eval_layer, and harness_id).</div>`;
+}
+
+function renderPriorsAndPathology() {
+  const cp = DATA.class_priors || {};
+  const tp = cp.theoretical_prior || {};
+  const emp = cp.empirical || {};
+  const famRows = Object.entries(tp.model_families || {}).map(([fid, s]) => `<tr>
+    <td class="mono">${esc(fid)}</td>
+    <td>${esc(s.display_name || fid)}</td>
+    <td class="mono">${esc(s.attention_family || "—")}</td>
+    <td class="mono">${esc(s.sparsity_profile || "—")}</td>
+    <td class="mono">${esc(s.default_kv_policy || "—")}</td>
+    <td class="num">${esc(s.default_ctx_size ?? "—")}</td>
+  </tr>`).join("");
+  const floorRows = (tp.quantization_floors || []).map((f) => `<tr>
+    <td class="mono">${esc(f.id)}</td>
+    <td class="num">${f.max_params_b != null ? "≤ " + esc(f.max_params_b) + "B" : ">24B / MoE"}</td>
+    <td class="mono">${esc(f.min_recommended_quant)}</td>
+    <td class="num">${esc(f.warn_below_bits)}</td>
+    <td class="sub">${esc(f.notes || "")}</td>
+  </tr>`).join("");
+  $("priorsWrap").innerHTML = `
+    <div class="sub" style="margin-bottom:0.55rem"><strong>Precedence rule:</strong> ${esc(tp.precedence_rule || "Observed local evidence overrides theoretical priors.")}</div>
+    ${tp.error ? `<div class="warn-box">Unable to load priors file: ${esc(tp.error)}</div>` : ""}
+    <h3>Model Family Priors (${esc(Object.keys(tp.model_families || {}).length)})</h3>
+    ${famRows ? `<table><thead><tr><th>Family ID</th><th>Name</th><th>Attention</th><th>Sparsity</th><th>KV Policy</th><th class="num">Default Ctx</th></tr></thead><tbody>${famRows}</tbody></table>` : `<div class="empty">No priors loaded.</div>`}
+    <h3>Quantization Floors</h3>
+    ${floorRows ? `<table><thead><tr><th>Bucket</th><th class="num">Params</th><th>Min Recommended</th><th class="num">Warn Below (bpw)</th><th>Notes</th></tr></thead><tbody>${floorRows}</tbody></table>` : `<div class="sub">None listed.</div>`}
+  `;
+
+  const cals = emp.calibrations || [];
+  const abls = emp.ablations || [];
+  const calHtml = cals.length
+    ? `<table><thead><tr><th>File</th><th class="num">Runs</th><th class="num">Probes</th><th>Status Counts</th><th class="num">Median Think Tok</th></tr></thead><tbody>${cals.map((c) => `<tr>
+      <td class="mono">${esc(c.file)}</td>
+      <td class="num">${esc(c.total_runs_scanned ?? "—")}</td>
+      <td class="num">${esc(c.total_probes ?? "—")}</td>
+      <td class="mono">${esc(JSON.stringify(c.status_counts || {}))}</td>
+      <td class="num">${esc(c.median_thinking_tokens ?? "—")} (pos: ${esc(c.median_thinking_tokens_positive ?? "—")})</td>
+    </tr>`).join("")}</tbody></table>`
+    : `<div class="sub">No calibration summary files loaded (pass <code>--runs-dir</code> to <code>osiris report</code> if needed).</div>`;
+  const ablHtml = abls.length
+    ? `<table><thead><tr><th>File</th><th>Model / Role</th><th class="num">Reps</th><th>Comparison</th><th class="num">FPA Δ</th><th class="num">Rec Δ</th><th class="num">Fixed / Reg</th></tr></thead><tbody>${abls.map((a) => (a.comparisons || [{}]).map((cmp) => `<tr>
+      <td class="mono">${esc(a.file)}</td>
+      <td>${esc(a.model_id || "—")}<div class="sub">${esc(a.role_id || "—")}</div></td>
+      <td class="num">${esc(a.repetitions ?? "—")}</td>
+      <td class="mono">${esc(cmp.baseline_label || cmp.baseline_layer || "—")} → ${esc(cmp.candidate_label || cmp.candidate_layer || "—")}</td>
+      <td class="num">${fmtDelta(cmp.first_pass_delta)}</td>
+      <td class="num">${fmtDelta(cmp.recovered_delta)}</td>
+      <td class="num">${(cmp.fixed || []).length} / ${(cmp.regressed || []).length}</td>
+    </tr>`).join("")).join("")}</tbody></table>`
+    : `<div class="sub">No ablation summary files loaded.</div>`;
+  const empWarn = (emp.warnings || []).map((w) => `<div class="warn-box">${esc(w)}</div>`).join("");
+  $("empiricalWrap").innerHTML = `${empWarn}<h3>Calibration Summaries (${cals.length})</h3>${calHtml}<h3>Ablation Summaries (${abls.length})</h3>${ablHtml}`;
+
+  const path = DATA.pathology_rollup || {};
+  const slices = path.memory_slices || {};
+  $("pathologyWrap").innerHTML = `
+    <div class="kpis" style="margin-bottom:0.5rem">
+      <div class="kpi"><div class="lbl">Runs w/ Timeouts</div><div class="val">${esc(path.runs_with_timeouts ?? 0)}</div></div>
+      <div class="kpi"><div class="lbl">Avg Timeout Rate</div><div class="val">${path.avg_timeout_rate != null ? fmtPct(path.avg_timeout_rate) : "—"}</div></div>
+      <div class="kpi"><div class="lbl">Max Tool Retries</div><div class="val">${esc(path.max_tool_retries ?? "—")}</div></div>
+    </div>
+    <div class="slice-grid">${Object.entries(slices).map(([sl, info]) => `<div class="ref-card">
+      <h3><code>${esc(sl)}</code></h3>
+      <div class="sub">${info.run_count ? `Runs: <strong>${esc(info.run_count)}</strong> · VERIFIED eligible: <strong>${esc(info.verified_eligible_count)}</strong> · Avg FPA: <strong>${fmtPct(info.avg_first_pass_accuracy)}</strong>` : "No probes or runs tagged for this slice yet."}</div>
+    </div>`).join("")}</div>
+  `;
+}
+
+function renderScatter(rows) {
+  if (!rows.length) {
+    $("chart").innerHTML = `<text x="450" y="145" text-anchor="middle" fill="#8f9bb0" font-size="14">No data to plot</text>`;
+    return;
+  }
   const pts = rows.filter((r) => r.avg_decode_tps != null && r.first_pass_accuracy != null);
   const maxTps = Math.max(20, ...pts.map((p) => Number(p.avg_decode_tps))) * 1.1;
   const colorMap = { VERIFIED: "#4ade80", OBSERVED_UNVERIFIED_RUNTIME: "#38bdf8", APPLIED_UNVERIFIED: "#fbbf24", FAILED: "#fb7185" };
@@ -328,7 +628,32 @@ function render() {
   $("chart").innerHTML = svg;
 }
 
+function render() {
+  const rows = getFilteredRuns();
+  const filteredIds = new Set(rows.map((r) => r.run_id));
+  renderGate(rows);
+  renderQuantMatrix(filteredIds);
+  renderSplit(filteredIds);
+  renderScatter(rows);
+  buildRunsTable($("tableWrap"), rows);
+}
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = btn.getAttribute("data-tab");
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      const active = b.getAttribute("data-tab") === tab;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => {
+      p.classList.toggle("active", p.id === `tab-${tab}`);
+    });
+  });
+});
+
 ["q", "hwFilter", "layerFilter", "surfaceFilter", "roleFilter", "verdictFilter"].forEach((id) => $(id).addEventListener("input", render));
+renderPriorsAndPathology();
 render();
 </script>
 </body>

@@ -132,9 +132,19 @@ model_families:
     default_kv_policy: recommended_default
     default_ctx_size: 16384
     recommended_batch_ubatch: [512, 256]
+  lfm_dense:
+    display_name: "Liquid LFM Dense / Hybrid"
+    aliases: ["lfm2.5", "lfm2", "lfm"]
+    attention_family: hybrid_linear
+    sparsity_profile: dense
+    supports_thinking: true
+    thinking_modes: ["off", "on"]
+    default_kv_policy: recommended_default
+    default_ctx_size: 32768
+    recommended_batch_ubatch: [512, 256]
   lfm_moe:
     display_name: "Liquid LFM MoE / Hybrid"
-    aliases: ["lfm2moe", "lfm2.5", "lfm2", "lfm"]
+    aliases: ["lfm2moe", "lfm2_moe", "lfm_moe"]
     attention_family: hybrid_linear
     sparsity_profile: moe_fine_shared
     supports_thinking: true
