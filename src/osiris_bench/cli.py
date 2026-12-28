@@ -17,7 +17,7 @@ from osiris_bench.pipeline import OsirisPipeline
 from osiris_bench.plugins import discover_runtime_adapters
 from osiris_bench.receipts.verify import verify_receipt_bundle
 from osiris_bench.scoring.calibration import calibrate_runs
-from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore
+from osiris_bench.store.index import DEFAULT_INDEX_DB, DEFAULT_RUNS_DIR, IndexStore, default_runs_dir
 
 
 def _print_json(obj: Any) -> None:
@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     p_index = sub.add_parser("index", help="Manage the rebuildable osiris.sqlite3 index.")
     idx_sub = p_index.add_subparsers(dest="index_cmd", required=True)
     p_reb = idx_sub.add_parser("rebuild", help="Rebuild index DB from immutable receipt directories.")
-    p_reb.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    p_reb.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     p_reb.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
 
     p_rep = sub.add_parser("report", help="Build the static interactive HTML explorer.")
@@ -184,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     p_abl.add_argument("--parallel", type=int, default=None)
     p_abl.add_argument("--n-gpu-layers", type=int, default=None)
     p_abl.add_argument("--flash-attn", action="store_true", default=None)
-    p_abl.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    p_abl.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     p_abl.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
     p_abl.add_argument("--run-prefix", default=None)
     p_abl.add_argument("--output", type=Path, default=None)
@@ -247,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         base_url = args.base_url or str(defaults.get("base_url") or "http://127.0.0.1:8080/v1")
         default_mode = "remote" if (runtime_id == "openai_compat" or runtime_id.endswith("_cli")) else "strict"
         mode = args.mode or str(defaults.get("mode") or default_mode)
-        runs_dir = args.runs_dir or Path(str(defaults.get("runs_dir") or "runs"))
+        runs_dir = args.runs_dir or Path(str(defaults.get("runs_dir") or default_runs_dir()))
         index_db = args.index_db or Path(str(defaults.get("index_db") or DEFAULT_INDEX_DB))
         overrides = {**(cfg.get("overrides") or {}), **_build_overrides(args)}
         adapter_options = {

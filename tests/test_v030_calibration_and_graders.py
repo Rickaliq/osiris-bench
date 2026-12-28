@@ -79,6 +79,15 @@ def test_pytest_mutant_exec_kills_and_catches_noop() -> None:
     assert ok_good is True
     assert det_good == "mutants_killed:2/2"
 
+    ok_fail, det_fail = grade_probe(
+        grader="pytest_mutant_exec",
+        rubric=rubric,
+        content="<think>reasoning</think>\n```python\ndef test_wrong():\n    assert add(2, 3) == 99\n```\n",
+    )
+    assert ok_fail is False
+    assert det_fail.startswith("ref_pytest_failed:1:")
+    assert "test_wrong" in det_fail
+
 
 def test_constraint_exec_allows_multiple_valid_solutions() -> None:
     rubric = {

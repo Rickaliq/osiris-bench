@@ -11,7 +11,7 @@ from osiris_bench.adapters.cli_agent import TranslatedPrompt
 from osiris_bench.adapters.openai_compat import OpenAICompatAdapter
 from osiris_bench.config.schema import build_default_config
 from osiris_bench.packs.registry import load_probe_pack, validate_probe_pack
-from osiris_bench.store.index import default_index_db
+from osiris_bench.store.index import default_index_db, default_runs_dir
 
 
 def test_default_index_db_respects_env_and_avoids_cwd(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -25,6 +25,24 @@ def test_default_index_db_respects_env_and_avoids_cwd(monkeypatch: pytest.Monkey
     assert default_index_db() == custom
     cfg = build_default_config(hardware={"hardware_signature": "test"})
     assert cfg["defaults"]["index_db"] == str(custom)
+
+
+def test_default_runs_dir_respects_env_and_avoids_stray_cwd(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("OSIRIS_RUNS_DIR", raising=False)
+    resolved = default_runs_dir(cwd=tmp_path)
+    assert resolved.is_absolute()
+    assert resolved.as_posix().endswith(".local/share/0-Osiris/runs")
+
+    repo_like = tmp_path / "repo"
+    (repo_like / "src" / "osiris_bench").mkdir(parents=True)
+    (repo_like / "runs").mkdir()
+    assert default_runs_dir(cwd=repo_like) == repo_like / "runs"
+
+    custom = tmp_path / "custom_runs"
+    monkeypatch.setenv("OSIRIS_RUNS_DIR", str(custom))
+    assert default_runs_dir(cwd=tmp_path) == custom
+    cfg = build_default_config(hardware={"hardware_signature": "test"})
+    assert cfg["defaults"]["runs_dir"] == str(custom)
 
 
 def test_openai_compat_expanded_thinking_tokens(monkeypatch: pytest.MonkeyPatch) -> None:

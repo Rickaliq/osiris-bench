@@ -17,7 +17,7 @@ from osiris_bench.plugins import discover_runtime_adapters
 from osiris_bench.receipts.bundle import write_receipt_bundle
 from osiris_bench.scoring.calibration import compute_paired_ablation
 from osiris_bench.scoring.graders import grade_probe
-from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore
+from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore, default_runs_dir
 from osiris_bench.tool_loop import run_tool_loop
 
 logger = logging.getLogger(__name__)
@@ -110,11 +110,11 @@ class OsirisPipeline:
     def __init__(
         self,
         *,
-        runs_dir: Path | str = Path("runs"),
+        runs_dir: Path | str | None = None,
         index_db_path: Path | str = DEFAULT_INDEX_DB,
         resolver: EffectiveConfigResolver | None = None,
     ) -> None:
-        self.runs_dir = Path(runs_dir)
+        self.runs_dir = Path(runs_dir) if runs_dir is not None else default_runs_dir()
         self.index_store = IndexStore(index_db_path)
         self.resolver = resolver or EffectiveConfigResolver(index_store=self.index_store)
 

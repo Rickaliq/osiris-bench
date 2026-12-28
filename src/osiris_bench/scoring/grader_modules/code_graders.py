@@ -15,10 +15,28 @@ from osiris_bench.scoring.grader_modules.json_graders import _validate_schema, e
 
 def _extract_python_code(content: str) -> str:
     code = str(content or "").strip()
-    fence = re.search(r"```(?:python)?\s*(.*?)```", code, flags=re.DOTALL | re.IGNORECASE)
-    if fence:
-        code = fence.group(1).strip()
+    code = re.sub(r"<think>.*?</think>", "", code, flags=re.DOTALL | re.IGNORECASE).strip()
+    fences = re.findall(r"```(?:python|py)?\s*(.*?)```", code, flags=re.DOTALL | re.IGNORECASE)
+    if fences:
+        blocks = [blk.strip() for blk in fences if blk.strip()]
+        if blocks:
+            return "\n\n".join(blocks)
+    if code.startswith("```"):
+        code = re.sub(r"^```(?:python|py)?\s*", "", code, flags=re.IGNORECASE).strip()
     return code
+
+
+def _summarize_pytest_failure(output: str) -> str:
+    lines = [ln.strip() for ln in str(output or "").splitlines() if ln.strip()]
+    for marker in ("FAILED ", "ERROR ", "E   "):
+        for ln in lines:
+            if marker in ln:
+                cleaned = re.sub(r"\S*test_probe\.py::", "test_probe.py::", ln)
+                return cleaned[:120]
+    if lines:
+        cleaned = re.sub(r"\S*test_probe\.py::", "test_probe.py::", lines[0])
+        return cleaned[:120]
+    return ""
 
 
 def _run_pytest_source(src: str, timeout_s: int) -> tuple[int, str]:
@@ -52,11 +70,12 @@ def grade_pytest_exec(
     harness = str(rubric.get("test_harness") or "")
     preamble = str(rubric.get("preamble") or "")
     src = f"{preamble}\n\n{code}\n\n{harness}\n"
-    rc, _ = _run_pytest_source(src, int(rubric.get("timeout_s") or 15))
+    rc, out = _run_pytest_source(src, int(rubric.get("timeout_s") or 15))
     if rc == -1:
         return False, "pytest_timeout"
     if rc != 0:
-        return False, f"pytest_failed:{rc}"
+        summary = _summarize_pytest_failure(out)
+        return False, f"pytest_failed:{rc}:{summary}" if summary else f"pytest_failed:{rc}"
     return True, "pytest_ok"
 
 
@@ -77,11 +96,12 @@ def grade_pytest_mutant_exec(
     if not reference or not mutants:
         return False, "invalid_mutant_rubric"
     # Step 1: generated tests must pass on the correct reference implementation.
-    ref_rc, _ = _run_pytest_source(f"{reference}\n\n{code}\n", timeout_s)
+    ref_rc, ref_out = _run_pytest_source(f"{reference}\n\n{code}\n", timeout_s)
     if ref_rc == -1:
         return False, "ref_pytest_timeout"
     if ref_rc != 0:
-        return False, f"ref_pytest_failed:{ref_rc}"
+        summary = _summarize_pytest_failure(ref_out)
+        return False, f"ref_pytest_failed:{ref_rc}:{summary}" if summary else f"ref_pytest_failed:{ref_rc}"
     # Step 2: generated tests must FAIL on every injected mutant.
     killed = 0
     survived: list[str] = []

@@ -392,10 +392,14 @@ def build_packs() -> list[dict[str, Any]]:
                         },
                         {
                             "role": "user",
-                            "content": "Write thorough pytest tests for allow_request(timestamps, now, window_s, limit).",
+                            "content": (
+                                "Write 4 to 6 concise, self-contained pytest test functions (no fixtures or helper boilerplate) "
+                                "covering invalid limit/window_s, boundary cutoffs at (now - window_s, now], "
+                                "count == limit vs count < limit, and ignored future timestamps."
+                            ),
                         },
                     ],
-                    "max_tokens": 4096,
+                    "max_tokens": 8192,
                     "temperature": 0.0,
                 },
                 "pytest_mutant_exec",

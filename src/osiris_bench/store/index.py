@@ -20,7 +20,19 @@ def default_index_db() -> Path:
     return Path.home() / ".local" / "share" / "0-Osiris" / "osiris.sqlite3"
 
 
+def default_runs_dir(*, cwd: Path | None = None) -> Path:
+    """Resolve default runs directory from OSIRIS_RUNS_DIR, repo checkout, or XDG user data dir."""
+    env = os.environ.get("OSIRIS_RUNS_DIR", "").strip()
+    if env:
+        return Path(env)
+    here = Path(cwd) if cwd is not None else Path.cwd()
+    if (here / "src" / "osiris_bench").is_dir() and (here / "runs").is_dir():
+        return here / "runs"
+    return Path.home() / ".local" / "share" / "0-Osiris" / "runs"
+
+
 DEFAULT_INDEX_DB = default_index_db()
+DEFAULT_RUNS_DIR = default_runs_dir()
 
 
 class IndexStore:
