@@ -391,6 +391,17 @@ def compute_paired_ablation(
 
     n = len(shared_keys)
     reps_seen = len({k[2] for k in shared_keys}) if shared_keys else 0
+    first_pass_delta = round((cand_first - base_first) / n, 4) if n else None
+    recovered_delta = round((cand_rec - base_rec) / n, 4) if n else None
+    tax_vs_lift = evaluate_stack_tax_vs_lift(
+        baseline_run=baseline_run,
+        candidate_run=candidate_run,
+        first_pass_delta=first_pass_delta,
+        resolved_delta=recovered_delta,
+        fixed_count=len(fixed),
+        regressed_count=len(regressed),
+        reps_seen=reps_seen,
+    )
     return {
         "baseline_run_id": baseline_run.get("run_id"),
         "candidate_run_id": candidate_run.get("run_id"),
@@ -398,19 +409,92 @@ def compute_paired_ablation(
         "candidate_layer": candidate_run.get("eval_layer") or "unspecified",
         "baseline_tool_surface": baseline_run.get("tool_surface") or "unspecified",
         "candidate_tool_surface": candidate_run.get("tool_surface") or "unspecified",
+        "baseline_config_profile_id": baseline_run.get("config_profile_id"),
+        "candidate_config_profile_id": candidate_run.get("config_profile_id"),
         "shared_samples": n,
         "fixed": fixed,
         "regressed": regressed,
         "both_pass_count": len(both_pass),
         "both_fail_count": len(both_fail),
-        "first_pass_delta": round((cand_first - base_first) / n, 4) if n else None,
-        "recovered_delta": round((cand_rec - base_rec) / n, 4) if n else None,
+        "first_pass_delta": first_pass_delta,
+        "recovered_delta": recovered_delta,
         "baseline_harness_lift": round((base_rec - base_first) / n, 4) if n else None,
         "candidate_harness_lift": round((cand_rec - cand_first) / n, 4) if n else None,
         "token_delta": cand_tokens - base_tokens,
         "wall_ms_delta": round(cand_ms - base_ms, 2),
         "low_repeat_power": bool(reps_seen < 3 and (fixed or regressed)),
+        "tax_vs_lift": tax_vs_lift,
+        "stack_promotion_eligible": bool(tax_vs_lift["stack_promotion_eligible"]),
         "per_probe": per_probe,
+    }
+
+
+def evaluate_stack_tax_vs_lift(
+    *,
+    baseline_run: dict[str, Any],
+    candidate_run: dict[str, Any],
+    first_pass_delta: float | None,
+    resolved_delta: float | None,
+    fixed_count: int,
+    regressed_count: int,
+    reps_seen: int,
+) -> dict[str, Any]:
+    """Evaluate a role config stack against its baseline anchor without touching bare-model promotion_eligible."""
+
+    def _opt_delta(field: str) -> float | None:
+        b = baseline_run.get(field)
+        c = candidate_run.get(field)
+        if isinstance(b, (int, float)) and not isinstance(b, bool) and isinstance(c, (int, float)) and not isinstance(c, bool):
+            return round(float(c) - float(b), 2)
+        return None
+
+    ttc_p50_delta = _opt_delta("ttc_ms_p50")
+    ttc_p90_delta = _opt_delta("ttc_ms_p90")
+    tok_per_solved_delta = _opt_delta("tokens_per_solved_task")
+    no_regression = regressed_count == 0
+    lifted = resolved_delta is not None and resolved_delta > 0
+    cheaper_same_acc = (
+        resolved_delta is not None
+        and resolved_delta == 0
+        and (
+            (ttc_p50_delta is not None and ttc_p50_delta < 0)
+            or (tok_per_solved_delta is not None and tok_per_solved_delta < 0)
+        )
+    )
+    stack_eligible = bool(no_regression and (lifted or cheaper_same_acc))
+    pareto_dominant = bool(
+        no_regression
+        and (resolved_delta is not None and resolved_delta >= 0)
+        and (ttc_p50_delta is None or ttc_p50_delta <= 0)
+        and (tok_per_solved_delta is None or tok_per_solved_delta <= 0)
+        and (
+            lifted
+            or (ttc_p50_delta is not None and ttc_p50_delta < 0)
+            or (tok_per_solved_delta is not None and tok_per_solved_delta < 0)
+        )
+    )
+    reason = (
+        "regressed_vs_anchor"
+        if not no_regression
+        else "lifted_resolved_accuracy"
+        if lifted
+        else "efficiency_gain_same_accuracy"
+        if cheaper_same_acc
+        else "no_lift_or_efficiency_gain"
+    )
+    return {
+        "first_pass_delta": first_pass_delta,
+        "resolved_delta": resolved_delta,
+        "nudge_lift": candidate_run.get("nudge_lift"),
+        "ttc_ms_p50_delta": ttc_p50_delta,
+        "ttc_ms_p90_delta": ttc_p90_delta,
+        "tokens_per_solved_delta": tok_per_solved_delta,
+        "fixed_count": int(fixed_count),
+        "regressed_count": int(regressed_count),
+        "pareto_dominant": pareto_dominant,
+        "stack_promotion_eligible": stack_eligible,
+        "reason": reason,
+        "low_repeat_power": bool(reps_seen < 3),
     }
 
 

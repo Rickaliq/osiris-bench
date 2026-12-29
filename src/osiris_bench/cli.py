@@ -9,7 +9,13 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from osiris_bench.config.schema import DEFAULT_CONFIG_PATH, build_default_config, load_config, write_config
+from osiris_bench.config.schema import (
+    DEFAULT_CONFIG_PATH,
+    build_default_config,
+    load_config,
+    load_matrix_spec,
+    write_config,
+)
 from osiris_bench.constants import (
     DEFAULT_NUDGE_POLICY,
     DEFAULT_NUDGE_RETRIES,
@@ -43,6 +49,7 @@ def _render_compare_markdown(cmp_res: dict[str, Any]) -> str:
             f"## {','.join(g.get('pack_ids') or ['pack'])} · "
             f"`{g.get('eval_layer')}` / `{g.get('harness_id')}` / "
             f"`{g.get('harness_version')}` · nudge=`{g.get('nudge_policy')}:{g.get('nudge_retries_max')}`"
+            f" · profile=`{g.get('config_profile_id') or 'unprofiled'}`"
         )
         lines.append(title)
         for adv in g.get("advisories") or []:
@@ -214,24 +221,26 @@ def main(argv: list[str] | None = None) -> int:
     p_cmp.add_argument("--eval-layer", default=None, help="Filter to a single eval_layer.")
     p_cmp.add_argument("--tool-surface", default=None, help="Filter to a single tool_surface.")
     p_cmp.add_argument("--nudge-policy", default=None, help="Filter to a single nudge_policy.")
+    p_cmp.add_argument("--config-profile", default=None, help="Filter to a single config_profile_id.")
     p_cmp.add_argument("--format", choices=["json", "markdown"], default="json", help="Output format for compare results.")
     p_cmp.add_argument("--allow-mixed-layers", action="store_true", default=False, help="Pool different layers together with a confounding warning.")
     p_cmp.add_argument("--exclude-failed", action="store_true", default=False)
 
     p_abl = sub.add_parser("ablate", help="Run paired controlled ablation across ordered layer conditions on the same model and packs.")
-    p_abl.add_argument("--model", required=True)
-    p_abl.add_argument("--runtime", default="openai_compat")
-    p_abl.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    p_abl.add_argument("--model", default=None, help="Model ID (required unless specified in --matrix).")
+    p_abl.add_argument("--runtime", default=None)
+    p_abl.add_argument("--base-url", default=None)
     p_abl.add_argument("--api-key-env", default="OPENAI_API_KEY")
-    p_abl.add_argument("--role", default="router_triage")
-    p_abl.add_argument("--mode", choices=["strict", "remote"], default="remote")
+    p_abl.add_argument("--role", default=None)
+    p_abl.add_argument("--mode", choices=["strict", "remote"], default=None)
     p_abl.add_argument("--pack", action="append", dest="packs", default=None)
     p_abl.add_argument("--suite", default=None)
     p_abl.add_argument("--tier", action="append", dest="tiers", default=None)
-    p_abl.add_argument("--condition", action="append", dest="conditions", required=True, help="Condition spec: label:k=v,k=v (repeatable; first is baseline).")
-    p_abl.add_argument("--enforce-schema", choices=["off", "auto"], default="off")
-    p_abl.add_argument("--warmups", type=int, default=0)
-    p_abl.add_argument("--repetitions", type=int, default=1)
+    p_abl.add_argument("--condition", action="append", dest="conditions", default=None, help="Condition spec: label:k=v,k=v (repeatable; first is baseline).")
+    p_abl.add_argument("--matrix", type=Path, default=None, help="Path to an osiris-matrix/v1 YAML/JSON file.")
+    p_abl.add_argument("--enforce-schema", choices=["off", "auto"], default=None)
+    p_abl.add_argument("--warmups", type=int, default=None)
+    p_abl.add_argument("--repetitions", type=int, default=None)
     p_abl.add_argument("--ctx-size", type=int, default=None)
     p_abl.add_argument("--batch-size", type=int, default=None)
     p_abl.add_argument("--ubatch-size", type=int, default=None)
@@ -422,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             eval_layer=args.eval_layer,
             tool_surface=args.tool_surface,
             nudge_policy=args.nudge_policy,
+            config_profile_id=args.config_profile,
         )
         if args.format == "markdown":
             print(_render_compare_markdown(cmp_res), end="")
@@ -430,28 +440,52 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "ablate":
-        selected_packs = list(args.packs or [])
-        if args.suite or args.tiers:
-            for pid in resolve_suite_packs(suite_id=args.suite, tiers=args.tiers):
+        matrix_spec: dict[str, Any] = {}
+        if args.matrix is not None:
+            matrix_spec = load_matrix_spec(args.matrix, known_roles=set(load_roles().keys()))
+        if not args.conditions and not matrix_spec:
+            parser.error("ablate requires --condition (at least 2) or --matrix")
+        model_id = args.model or matrix_spec.get("model_id")
+        if not model_id:
+            parser.error("ablate requires --model or matrix.model_id")
+        runtime_id = args.runtime or str(matrix_spec.get("runtime_id") or "openai_compat")
+        base_url = args.base_url or str(matrix_spec.get("base_url") or "http://127.0.0.1:8080/v1")
+        role_id = args.role or str(matrix_spec.get("role_id") or "router_triage")
+        mode = args.mode or str(matrix_spec.get("mode") or "remote")
+        enforce_schema = args.enforce_schema or str(matrix_spec.get("enforce_schema") or "off")
+        warmups = args.warmups if args.warmups is not None else int(matrix_spec.get("warmups") or 0)
+        repetitions = args.repetitions if args.repetitions is not None else int(matrix_spec.get("repetitions") or 1)
+        selected_packs = list(args.packs or matrix_spec.get("packs") or [])
+        suite_id = args.suite or matrix_spec.get("suite")
+        if suite_id or args.tiers:
+            for pid in resolve_suite_packs(suite_id=suite_id, tiers=args.tiers):
                 if pid not in selected_packs:
                     selected_packs.append(pid)
-        conditions = [_parse_condition_spec(c) for c in args.conditions]
+        conditions = (
+            [_parse_condition_spec(c) for c in args.conditions]
+            if args.conditions
+            else list(matrix_spec.get("conditions") or [])
+        )
+        base_overrides = {**(matrix_spec.get("base_overrides") or {}), **(_build_overrides(args) or {})} or None
         pipe = OsirisPipeline(runs_dir=args.runs_dir, index_db_path=args.index_db)
         abl = pipe.ablate(
-            model_id=args.model,
-            runtime_id=args.runtime,
-            role_id=args.role,
-            mode=args.mode,
-            base_url=args.base_url,
+            model_id=model_id,
+            runtime_id=runtime_id,
+            role_id=role_id,
+            mode=mode,
+            base_url=base_url,
             api_key_env=args.api_key_env,
-            overrides=_build_overrides(args) or None,
+            overrides=base_overrides,
             probe_pack_ids=selected_packs or None,
-            warmups=args.warmups,
-            repetitions=args.repetitions,
-            enforce_schema=args.enforce_schema,
+            warmups=warmups,
+            repetitions=repetitions,
+            enforce_schema=enforce_schema,
             conditions=conditions,
-            run_prefix=args.run_prefix,
+            run_prefix=args.run_prefix or (matrix_spec.get("matrix_id") or None),
         )
+        if matrix_spec:
+            abl["matrix_id"] = matrix_spec.get("matrix_id")
+            abl["force_include"] = list(matrix_spec.get("force_include") or [])
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(json.dumps(abl, indent=2) + "\n", encoding="utf-8")

@@ -24,6 +24,7 @@ SCHEMA_ROLE_SPEC = "osiris-role-requirement/v1"
 SCHEMA_CONFIG = "osiris-config/v1"
 SCHEMA_TOOL_LOOP = "osiris-tool-loop/v1"
 SCHEMA_ABLATION = "osiris-ablation/v1"
+SCHEMA_MATRIX = "osiris-matrix/v1"
 
 EVAL_LAYERS: frozenset[str] = frozenset(
     {

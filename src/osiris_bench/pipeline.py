@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from osiris_bench.config.resolver import EffectiveConfigResolver, extract_runtime_declared_settings
+from osiris_bench.config.schema import compute_config_profile_sha256
 from osiris_bench.constants import SCHEMA_ABLATION, safe_id, utc_stamp
 from osiris_bench.gates.postflight import verify_postflight
 from osiris_bench.gates.preflight import PreflightRequest, detect_live_managed_fit, run_preflight
@@ -165,6 +166,8 @@ class OsirisPipeline:
         tool_protocol: str | None = None,
         harness_id: str | None = None,
         layer_preset: str | None = None,
+        config_profile_id: str | None = None,
+        config_profile_sha256: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
         runtime_obs_override: dict[str, Any] | None = None,
@@ -260,6 +263,8 @@ class OsirisPipeline:
                 harness_config_sha256=obs_harness_sha,
                 layer_preset=eval_ctx["layer_preset"],
                 available_presets=obs_presets,
+                config_profile_id=config_profile_id,
+                config_profile_sha256=config_profile_sha256,
                 nudge_policy=nudge_policy,
                 nudge_retries=0 if nudge_retries is None else int(nudge_retries),
             )
@@ -288,6 +293,8 @@ class OsirisPipeline:
         tool_protocol: str | None = None,
         harness_id: str | None = None,
         layer_preset: str | None = None,
+        config_profile_id: str | None = None,
+        config_profile_sha256: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
     ) -> dict[str, Any]:
@@ -311,6 +318,8 @@ class OsirisPipeline:
             tool_protocol=tool_protocol,
             harness_id=harness_id,
             layer_preset=layer_preset,
+            config_profile_id=config_profile_id,
+            config_profile_sha256=config_profile_sha256,
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
         )
@@ -339,6 +348,8 @@ class OsirisPipeline:
         tool_protocol: str | None = None,
         harness_id: str | None = None,
         layer_preset: str | None = None,
+        config_profile_id: str | None = None,
+        config_profile_sha256: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
         run_id: str | None = None,
@@ -368,6 +379,8 @@ class OsirisPipeline:
             tool_protocol=tool_protocol,
             harness_id=harness_id,
             layer_preset=layer_preset,
+            config_profile_id=config_profile_id,
+            config_profile_sha256=config_profile_sha256,
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
         )
@@ -691,6 +704,8 @@ class OsirisPipeline:
                 tool_protocol=tool_protocol,
                 harness_id=harness_id,
                 layer_preset=layer_preset,
+                config_profile_id=config_profile_id,
+                config_profile_sha256=config_profile_sha256,
                 nudge_policy=nudge_policy,
                 nudge_retries=nudge_retries,
                 runtime_obs_override=runtime_obs,
@@ -794,6 +809,22 @@ class OsirisPipeline:
             cond_opts = dict(cond.get("adapter_options") or {})
             if cond.get("layer_preset") is not None:
                 cond_opts["layer_preset"] = cond["layer_preset"]
+            merged_overrides = {**(overrides or {}), **(cond.get("overrides") or {})} or None
+            cond_nudge_retries = int(cond["nudge_retries"]) if cond.get("nudge_retries") is not None else None
+            cond_profile_id = str(cond.get("config_profile_id") or label).strip() or label
+            cond_profile_sha = str(cond.get("config_profile_sha256") or "").strip() or compute_config_profile_sha256(
+                {
+                    "eval_layer": cond.get("eval_layer"),
+                    "tool_surface": cond.get("tool_surface"),
+                    "tool_protocol": cond.get("tool_protocol"),
+                    "harness_id": cond.get("harness_id"),
+                    "layer_preset": cond.get("layer_preset"),
+                    "nudge_policy": cond.get("nudge_policy"),
+                    "nudge_retries_max": cond_nudge_retries or 0,
+                    "overrides": merged_overrides or {},
+                    "adapter_options": cond_opts,
+                }
+            )
             cond_adapter = adapter_factory(cond) if callable(adapter_factory) else cond.get("adapter")
             rid = f"{prefix}-{idx}-{label}"
             res = self.run(
@@ -804,7 +835,7 @@ class OsirisPipeline:
                 base_url=str(cond.get("base_url") or base_url),
                 api_key=api_key,
                 api_key_env=api_key_env,
-                overrides=overrides,
+                overrides=merged_overrides,
                 probe_pack_ids=probe_pack_ids,
                 warmups=warmups,
                 repetitions=repetitions,
@@ -817,18 +848,23 @@ class OsirisPipeline:
                 tool_protocol=cond.get("tool_protocol"),
                 harness_id=cond.get("harness_id"),
                 layer_preset=cond.get("layer_preset"),
+                config_profile_id=cond_profile_id,
+                config_profile_sha256=cond_profile_sha,
                 nudge_policy=cond.get("nudge_policy"),
-                nudge_retries=int(cond["nudge_retries"]) if cond.get("nudge_retries") is not None else None,
+                nudge_retries=cond_nudge_retries,
                 run_id=rid,
             )
             run_summaries.append(
                 {
                     "label": label,
+                    "stage": cond.get("stage"),
+                    "config_profile_id": cond_profile_id,
+                    "config_profile_sha256": cond_profile_sha,
                     "run_id": rid,
                     "ok": bool(res.get("ok")),
                     "verdict": (res.get("verdict") or {}).get("verdict") if isinstance(res.get("verdict"), dict) else None,
                     "eval_context": res.get("eval_context") or {},
-                    "stage": res.get("stage"),
+                    "failure_stage": res.get("stage"),
                 }
             )
             if res.get("stage") != "preflight":

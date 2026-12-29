@@ -1,0 +1,147 @@
+"""Tests for osiris-matrix/v1 validation, config_profile_id non-pooling, and Tax-vs-Lift."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from osiris_bench.config.schema import compute_config_profile_sha256, validate_matrix_spec
+from osiris_bench.scoring.calibration import evaluate_stack_tax_vs_lift
+from osiris_bench.store.index import IndexStore
+
+
+def test_validate_matrix_spec_merges_overrides_and_pins_profile_hash() -> None:
+    spec = validate_matrix_spec(
+        {
+            "schema_version": "osiris-matrix/v1",
+            "matrix_id": "test_ofat",
+            "role_id": "coding_worker",
+            "model_id": "demo-model",
+            "base_overrides": {"ctx_size": 16384},
+            "conditions": [
+                {
+                    "id": "anchor_raw",
+                    "stage": "A",
+                    "eval_layer": "bare_model",
+                    "layer_preset": "benchmark_raw",
+                    "nudge_policy": "none",
+                    "nudge_retries": 0,
+                },
+                {
+                    "id": "cand_think_off",
+                    "stage": "B",
+                    "eval_layer": "bare_model",
+                    "layer_preset": "benchmark_raw",
+                    "nudge_policy": "auto_on_recoverable",
+                    "nudge_retries": 2,
+                    "overrides": {"temperature": 0.0},
+                    "adapter_options": {"enable_thinking": False},
+                },
+            ],
+        },
+        known_roles={"coding_worker"},
+    )
+    assert spec["conditions"][0]["overrides"] == {"ctx_size": 16384}
+    assert spec["conditions"][1]["overrides"] == {"ctx_size": 16384, "temperature": 0.0}
+    assert spec["conditions"][0]["config_profile_sha256"] != spec["conditions"][1]["config_profile_sha256"]
+    expected_sha = compute_config_profile_sha256(
+        {
+            "eval_layer": "bare_model",
+            "tool_surface": None,
+            "tool_protocol": None,
+            "harness_id": None,
+            "layer_preset": "benchmark_raw",
+            "nudge_policy": "auto_on_recoverable",
+            "nudge_retries_max": 2,
+            "overrides": {"ctx_size": 16384, "temperature": 0.0},
+            "adapter_options": {"enable_thinking": False},
+        }
+    )
+    assert spec["conditions"][1]["config_profile_sha256"] == expected_sha
+
+
+def test_validate_matrix_spec_rejects_unknown_role_and_duplicate_id() -> None:
+    with pytest.raises(ValueError, match="Unknown role_id"):
+        validate_matrix_spec(
+            {
+                "matrix_id": "bad",
+                "role_id": "nonexistent",
+                "conditions": [{"id": "a"}, {"id": "b"}],
+            },
+            known_roles={"coding_worker"},
+        )
+    with pytest.raises(ValueError, match="Duplicate condition id"):
+        validate_matrix_spec(
+            {
+                "matrix_id": "dup",
+                "role_id": "coding_worker",
+                "conditions": [{"id": "a"}, {"id": "a"}],
+            },
+            known_roles={"coding_worker"},
+        )
+
+
+def test_evaluate_stack_tax_vs_lift_rules() -> None:
+    lifted = evaluate_stack_tax_vs_lift(
+        baseline_run={"ttc_ms_p50": 5000.0, "tokens_per_solved_task": 200.0},
+        candidate_run={"ttc_ms_p50": 5400.0, "tokens_per_solved_task": 240.0, "nudge_lift": 0.1},
+        first_pass_delta=0.0,
+        resolved_delta=0.1,
+        fixed_count=2,
+        regressed_count=0,
+        reps_seen=3,
+    )
+    assert lifted["stack_promotion_eligible"] is True
+    assert lifted["reason"] == "lifted_resolved_accuracy"
+    assert lifted["pareto_dominant"] is False
+
+    regressed = evaluate_stack_tax_vs_lift(
+        baseline_run={"ttc_ms_p50": 5000.0, "tokens_per_solved_task": 200.0},
+        candidate_run={"ttc_ms_p50": 4000.0, "tokens_per_solved_task": 150.0},
+        first_pass_delta=-0.1,
+        resolved_delta=-0.1,
+        fixed_count=0,
+        regressed_count=1,
+        reps_seen=3,
+    )
+    assert regressed["stack_promotion_eligible"] is False
+    assert regressed["reason"] == "regressed_vs_anchor"
+
+    cheaper = evaluate_stack_tax_vs_lift(
+        baseline_run={"ttc_ms_p50": 5000.0, "tokens_per_solved_task": 200.0},
+        candidate_run={"ttc_ms_p50": 3500.0, "tokens_per_solved_task": 150.0},
+        first_pass_delta=0.0,
+        resolved_delta=0.0,
+        fixed_count=0,
+        regressed_count=0,
+        reps_seen=3,
+    )
+    assert cheaper["stack_promotion_eligible"] is True
+    assert cheaper["pareto_dominant"] is True
+    assert cheaper["reason"] == "efficiency_gain_same_accuracy"
+
+
+def test_compare_runs_stratifies_by_config_profile_id(tmp_path: Path) -> None:
+    store = IndexStore(tmp_path / "osiris.sqlite3")
+    with store._connect() as con:
+        for rid, pid in (("r1", "profile_a"), ("r2", "profile_b")):
+            con.execute(
+                """
+                INSERT INTO indexed_runs (
+                    run_id, run_dir, recorded_at, model_id, runtime_id, hardware_signature,
+                    role_id, mode, settings_hash, settings_json, verdict, promotion_eligible,
+                    pack_set_hash, probe_count, eval_layer, tool_surface, tool_protocol,
+                    harness_id, harness_version, nudge_policy, nudge_retries_max,
+                    config_profile_id, dossier_sha256, samples_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 'VERIFIED', 1, 'psh1', 1,
+                          'bare_model', 'none', 'none', 'none', 'v1', 'none', 0, ?, 'dsha', '[]')
+                """,
+                (rid, str(tmp_path / rid), "2026-12-28T00:00:00Z", "m", "rt", "hw", "r", "strict", "sh", pid),
+            )
+    cmp_res = store.compare_runs()
+    assert cmp_res["group_count"] == 2
+    assert {g["config_profile_id"] for g in cmp_res["groups"]} == {"profile_a", "profile_b"}
+    filtered = store.compare_runs(config_profile_id="profile_a")
+    assert filtered["group_count"] == 1
+    assert filtered["groups"][0]["config_profile_id"] == "profile_a"

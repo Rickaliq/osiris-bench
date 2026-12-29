@@ -112,6 +112,8 @@ class PreflightRequest:
     isolation_mode: str | None = None
     layer_preset: str | None = None
     available_presets: list[str] | None = None
+    config_profile_id: str | None = None
+    config_profile_sha256: str | None = None
     nudge_policy: str | None = None
     nudge_retries: int = 0
 
@@ -152,6 +154,10 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
         eval_ctx["harness_config_sha256"] = str(req.harness_config_sha256).strip()
     if req.isolation_mode:
         eval_ctx["isolation_mode"] = str(req.isolation_mode).strip()
+    if req.config_profile_id:
+        eval_ctx["config_profile_id"] = str(req.config_profile_id).strip()
+    if req.config_profile_sha256:
+        eval_ctx["config_profile_sha256"] = str(req.config_profile_sha256).strip()
     if req.layer_preset:
         clean_preset = str(req.layer_preset).strip()
         eval_ctx["layer_preset"] = clean_preset

@@ -402,6 +402,8 @@ class IndexStore:
                     harness_config_sha256 TEXT,
                     isolation_mode TEXT,
                     layer_preset TEXT,
+                    config_profile_id TEXT,
+                    config_profile_sha256 TEXT,
                     harness_lift REAL,
                     resolved_accuracy REAL,
                     nudge_lift REAL,
@@ -466,6 +468,8 @@ class IndexStore:
                 "harness_config_sha256": "TEXT",
                 "isolation_mode": "TEXT",
                 "layer_preset": "TEXT",
+                "config_profile_id": "TEXT",
+                "config_profile_sha256": "TEXT",
                 "harness_lift": "REAL",
                 "resolved_accuracy": "REAL",
                 "nudge_lift": "REAL",
@@ -571,6 +575,8 @@ class IndexStore:
         )
         isolation_mode = eval_ctx.get("isolation_mode") or harness_meta.get("isolation_mode")
         layer_preset = eval_ctx.get("layer_preset") or runtime_obs_sum.get("layer_preset")
+        config_profile_id = eval_ctx.get("config_profile_id")
+        config_profile_sha256 = eval_ctx.get("config_profile_sha256")
         fpa_val = verdict.get("first_pass_accuracy")
         rca_val = verdict.get("recovered_accuracy")
         harness_lift = verdict.get("harness_lift")
@@ -721,6 +727,8 @@ class IndexStore:
             "harness_config_sha256": str(harness_config_sha256) if harness_config_sha256 is not None else None,
             "isolation_mode": str(isolation_mode) if isolation_mode is not None else None,
             "layer_preset": str(layer_preset) if layer_preset is not None else None,
+            "config_profile_id": str(config_profile_id) if config_profile_id is not None else None,
+            "config_profile_sha256": str(config_profile_sha256) if config_profile_sha256 is not None else None,
             "harness_lift": float(harness_lift) if isinstance(harness_lift, (int, float)) else None,
             "resolved_accuracy": verdict.get("resolved_accuracy", rca_val),
             "nudge_lift": verdict.get("nudge_lift"),
@@ -773,7 +781,7 @@ class IndexStore:
                     thinking_tokens_basis, thinking_tokens_estimated, schema_enforcement_mode,
                     used_output_schema_count, eval_layer, tool_surface, tool_protocol,
                     harness_id, harness_version, harness_config_sha256, isolation_mode,
-                    layer_preset, harness_lift, resolved_accuracy, nudge_lift, avg_turns_to_pass,
+                    layer_preset, config_profile_id, config_profile_sha256, harness_lift, resolved_accuracy, nudge_lift, avg_turns_to_pass,
                     mean_nudges, nudge_triggered_count, nudge_recovered_count, nudge_skipped_count,
                     nudge_tokens_total, nudge_ms_total, nudge_cost_usd_total, resolved_sla_eligible,
                     ttc_ms_mean, ttc_ms_p50, ttc_ms_p90, tokens_per_solved_task,
@@ -791,7 +799,7 @@ class IndexStore:
                     :thinking_tokens_basis, :thinking_tokens_estimated, :schema_enforcement_mode,
                     :used_output_schema_count, :eval_layer, :tool_surface, :tool_protocol,
                     :harness_id, :harness_version, :harness_config_sha256, :isolation_mode,
-                    :layer_preset, :harness_lift, :resolved_accuracy, :nudge_lift, :avg_turns_to_pass,
+                    :layer_preset, :config_profile_id, :config_profile_sha256, :harness_lift, :resolved_accuracy, :nudge_lift, :avg_turns_to_pass,
                     :mean_nudges, :nudge_triggered_count, :nudge_recovered_count, :nudge_skipped_count,
                     :nudge_tokens_total, :nudge_ms_total, :nudge_cost_usd_total, :resolved_sla_eligible,
                     :ttc_ms_mean, :ttc_ms_p50, :ttc_ms_p90, :tokens_per_solved_task,
@@ -837,6 +845,8 @@ class IndexStore:
                     harness_config_sha256=excluded.harness_config_sha256,
                     isolation_mode=excluded.isolation_mode,
                     layer_preset=excluded.layer_preset,
+                    config_profile_id=excluded.config_profile_id,
+                    config_profile_sha256=excluded.config_profile_sha256,
                     harness_lift=excluded.harness_lift,
                     resolved_accuracy=excluded.resolved_accuracy,
                     nudge_lift=excluded.nudge_lift,
@@ -1050,13 +1060,15 @@ class IndexStore:
         eval_layer: str | None = None,
         tool_surface: str | None = None,
         nudge_policy: str | None = None,
+        config_profile_id: str | None = None,
     ) -> dict[str, Any]:
-        """Group indexed runs by (pack_set_hash, eval_layer, tool_surface, tool_protocol, harness_id, harness_version, nudge_policy, nudge_retries_max) with 95% Wilson CIs."""
+        """Group indexed runs by (pack_set_hash, eval_layer, tool_surface, tool_protocol, harness_id, harness_version, nudge_policy, nudge_retries_max, config_profile_id) with 95% Wilson CIs."""
         runs = self.list_runs()
         groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
         layer_filter = str(eval_layer).strip().lower() if eval_layer else None
         surface_filter = str(tool_surface).strip().lower() if tool_surface else None
         nudge_filter = str(nudge_policy).strip().lower() if nudge_policy else None
+        profile_filter = str(config_profile_id).strip().lower() if config_profile_id else None
         for r in runs:
             if not include_failed and r["verdict"] == "FAILED":
                 continue
@@ -1068,11 +1080,14 @@ class IndexStore:
             tp = str(r.get("tool_protocol") or "unspecified").lower()
             np_str = str(r.get("nudge_policy") or "none").lower()
             nr_max = int(r.get("nudge_retries_max") or 0)
+            cp_str = str(r.get("config_profile_id") or "unprofiled").lower()
             if layer_filter and el != layer_filter:
                 continue
             if surface_filter and ts != surface_filter:
                 continue
             if nudge_filter and np_str != nudge_filter:
+                continue
+            if profile_filter and cp_str != profile_filter:
                 continue
             warm = [s for s in r.get("samples") or [] if s.get("phase") != "warmup"]
             passed = sum(1 for s in warm if (s.get("scorer_receipt") or {}).get("first_pass_ok") is True)
@@ -1100,6 +1115,8 @@ class IndexStore:
                 "harness_version": r.get("harness_version"),
                 "harness_config_sha256": r.get("harness_config_sha256"),
                 "layer_preset": r.get("layer_preset"),
+                "config_profile_id": r.get("config_profile_id"),
+                "config_profile_sha256": r.get("config_profile_sha256"),
                 "verdict": r["verdict"],
                 "pack_ids": r.get("pack_ids") or [],
                 "passed": passed,
@@ -1144,7 +1161,7 @@ class IndexStore:
                 "schema_enforcement_mode": r.get("schema_enforcement_mode"),
                 "used_output_schema_count": r.get("used_output_schema_count"),
             }
-            group_key = (psh,) if allow_mixed_layers else (psh, el, ts, tp, hid, hver, np_str, str(nr_max))
+            group_key = (psh,) if allow_mixed_layers else (psh, el, ts, tp, hid, hver, np_str, str(nr_max), cp_str)
             groups.setdefault(group_key, []).append(entry)
 
         out_groups: list[dict[str, Any]] = []
@@ -1201,6 +1218,7 @@ class IndexStore:
                 "harness_version": gkey[5] if len(gkey) > 5 else "mixed",
                 "nudge_policy": gkey[6] if len(gkey) > 6 else "mixed",
                 "nudge_retries_max": int(gkey[7]) if len(gkey) > 7 else None,
+                "config_profile_id": gkey[8] if len(gkey) > 8 else "mixed",
                 "pack_ids": entries[0]["pack_ids"] if entries else [],
                 "probe_count": entries[0]["probe_count"] if entries else 0,
                 "runs": entries,
