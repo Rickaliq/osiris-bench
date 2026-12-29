@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from osiris_bench.config.schema import DEFAULT_CONFIG_PATH, build_default_config, load_config, write_config
-from osiris_bench.constants import SUPPORTED_GRADERS, SUPPORTED_MODALITIES, __version__
+from osiris_bench.constants import (
+    DEFAULT_NUDGE_POLICY,
+    DEFAULT_NUDGE_RETRIES,
+    SUPPORTED_GRADERS,
+    SUPPORTED_MODALITIES,
+    __version__,
+)
 from osiris_bench.explorer.builder import DEFAULT_HTML_OUT, render_explorer_html
 from osiris_bench.packs.registry import list_probe_packs, load_roles, load_suites, resolve_suite_packs
 from osiris_bench.pipeline import OsirisPipeline
@@ -22,6 +28,41 @@ from osiris_bench.store.index import DEFAULT_INDEX_DB, DEFAULT_RUNS_DIR, IndexSt
 
 def _print_json(obj: Any) -> None:
     print(json.dumps(obj, indent=2))
+
+
+def _render_compare_markdown(cmp_res: dict[str, Any]) -> str:
+    lines: list[str] = [
+        "# Osiris Stratified Run Comparison",
+        "",
+        f"- Groups: `{cmp_res.get('group_count', 0)}`",
+        f"- Allow mixed layers: `{bool(cmp_res.get('allow_mixed_layers'))}`",
+        "",
+    ]
+    for g in cmp_res.get("groups") or []:
+        title = (
+            f"## {','.join(g.get('pack_ids') or ['pack'])} · "
+            f"`{g.get('eval_layer')}` / `{g.get('harness_id')}` / "
+            f"`{g.get('harness_version')}` · nudge=`{g.get('nudge_policy')}:{g.get('nudge_retries_max')}`"
+        )
+        lines.append(title)
+        for adv in g.get("advisories") or []:
+            lines.append(f"> Warning: {adv}")
+        lines.append("")
+        lines.append(
+            "| Run ID | Model | Acc (1st) | Resolved | Lift | Nudges (mean) | Nudge tok | Mean TTC | TPS | Verdict |"
+        )
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---|")
+        for r in g.get("runs") or []:
+            def _fmt(val: Any, fmt: str = ".4f") -> str:
+                return format(float(val), fmt) if isinstance(val, (int, float)) and not isinstance(val, bool) else "—"
+            lines.append(
+                f"| `{r.get('run_id')}` | `{r.get('model_id')}` | {_fmt(r.get('pass_rate'))} | "
+                f"{_fmt(r.get('resolved_accuracy'))} | {_fmt(r.get('nudge_lift'))} | "
+                f"{_fmt(r.get('mean_nudges'), '.3f')} | {r.get('nudge_tokens_total') if r.get('nudge_tokens_total') is not None else '—'} | "
+                f"{_fmt(r.get('ttc_ms_mean'), '.1f')} ms | {_fmt(r.get('avg_decode_tps'), '.2f')} | `{r.get('verdict')}` |"
+            )
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _parse_kv_options(pairs: list[str] | None) -> dict[str, Any]:
@@ -105,6 +146,18 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--tool-protocol", default=None, help="Tool protocol (none, native_tool_call, prompt_emulated_tool_call, live_tool_loop).")
         sp.add_argument("--harness-id", default=None, help="Harness identifier (e.g. none, claude_cli, hook_bridge).")
         sp.add_argument("--layer-preset", default=None, help="Optional middleware/gateway layer preset passed to adapter.")
+        sp.add_argument(
+            "--nudge-policy",
+            choices=["none", "grader_error_retry", "auto_on_recoverable"],
+            default=DEFAULT_NUDGE_POLICY,
+            help="Nudge retry policy (default: auto_on_recoverable; use 'none' for pure single-turn latency sweeps).",
+        )
+        sp.add_argument(
+            "--nudge-retries",
+            type=int,
+            default=DEFAULT_NUDGE_RETRIES,
+            help="Max deterministic nudge retries when nudge policy is enabled (default: 2; orthogonal to eval_layer).",
+        )
         sp.add_argument("--adapter-option", action="append", dest="adapter_options", default=None, help="Extra runtime adapter key=value option (repeatable).")
         sp.add_argument("--warmups", type=int, default=1)
         sp.add_argument("--repetitions", type=int, default=1)
@@ -160,6 +213,8 @@ def main(argv: list[str] | None = None) -> int:
     p_cmp.add_argument("--pack-set-hash", default=None)
     p_cmp.add_argument("--eval-layer", default=None, help="Filter to a single eval_layer.")
     p_cmp.add_argument("--tool-surface", default=None, help="Filter to a single tool_surface.")
+    p_cmp.add_argument("--nudge-policy", default=None, help="Filter to a single nudge_policy.")
+    p_cmp.add_argument("--format", choices=["json", "markdown"], default="json", help="Output format for compare results.")
     p_cmp.add_argument("--allow-mixed-layers", action="store_true", default=False, help="Pool different layers together with a confounding warning.")
     p_cmp.add_argument("--exclude-failed", action="store_true", default=False)
 
@@ -287,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
                 tool_protocol=args.tool_protocol,
                 harness_id=args.harness_id,
                 layer_preset=args.layer_preset,
+                nudge_policy=args.nudge_policy,
+                nudge_retries=args.nudge_retries,
             )
             _print_json(dossier)
             return 0 if dossier.get("status") == "PASS" else 2
@@ -309,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
             tool_protocol=args.tool_protocol,
             harness_id=args.harness_id,
             layer_preset=args.layer_preset,
+            nudge_policy=args.nudge_policy,
+            nudge_retries=args.nudge_retries,
             run_id=args.run_id,
             output_dir=args.output_dir,
         )
@@ -362,8 +421,12 @@ def main(argv: list[str] | None = None) -> int:
             allow_mixed_layers=bool(args.allow_mixed_layers),
             eval_layer=args.eval_layer,
             tool_surface=args.tool_surface,
+            nudge_policy=args.nudge_policy,
         )
-        _print_json(cmp_res)
+        if args.format == "markdown":
+            print(_render_compare_markdown(cmp_res), end="")
+        else:
+            _print_json(cmp_res)
         return 0
 
     if args.command == "ablate":

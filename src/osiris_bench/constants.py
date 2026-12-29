@@ -57,6 +57,44 @@ TOOL_PROTOCOLS: frozenset[str] = frozenset(
     }
 )
 
+NUDGE_POLICIES: frozenset[str] = frozenset(
+    {
+        "none",
+        "grader_error_retry",
+        "auto_on_recoverable",
+    }
+)
+DEFAULT_NUDGE_POLICY = "auto_on_recoverable"
+DEFAULT_NUDGE_RETRIES = 2
+
+
+def normalize_nudge_config(
+    nudge_policy: str | None = None,
+    nudge_retries: int | None = None,
+) -> tuple[str, int]:
+    """Normalize (nudge_policy, nudge_retries) fail-closed.
+
+    When nudge_policy is omitted, preserve legacy Python API semantics:
+    nudge_retries > 0 implies 'grader_error_retry'; otherwise 'none'/0.
+    CLI defaults explicitly to (DEFAULT_NUDGE_POLICY, DEFAULT_NUDGE_RETRIES).
+    """
+    if nudge_policy is None or not str(nudge_policy).strip():
+        retries = 0 if nudge_retries is None else int(nudge_retries)
+        if retries < 0:
+            raise ValueError(f"nudge_retries must be >= 0, got {retries}")
+        return ("grader_error_retry", retries) if retries > 0 else ("none", 0)
+    policy = str(nudge_policy).strip().lower()
+    if policy not in NUDGE_POLICIES:
+        raise ValueError(f"Invalid nudge_policy {nudge_policy!r}. Expected one of {sorted(NUDGE_POLICIES)}")
+    if policy == "none":
+        return "none", 0
+    retries = DEFAULT_NUDGE_RETRIES if nudge_retries is None else int(nudge_retries)
+    if retries < 0:
+        raise ValueError(f"nudge_retries must be >= 0, got {retries}")
+    if retries == 0:
+        return "none", 0
+    return policy, retries
+
 
 def normalize_eval_axis(value: str | None, allowed: frozenset[str], axis_name: str, default: str = "unspecified") -> str:
     """Validate and normalize a layer/surface/protocol axis identifier fail-closed."""

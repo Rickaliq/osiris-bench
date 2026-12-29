@@ -102,7 +102,7 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
     )
 
     for run in runs:
-        # Collapse repeats of the same model+runtime+settings+eval-layer+surface+protocol+harness into one bucket.
+        # Collapse repeats of the same model+runtime+settings+eval-layer+surface+protocol+harness+version+nudge into one bucket.
         cfg_bucket = "|".join(
             [
                 str(run.get("model_id") or "unknown"),
@@ -112,6 +112,9 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
                 str(run.get("tool_surface") or "unspecified"),
                 str(run.get("tool_protocol") or "unspecified"),
                 str(run.get("harness_id") or "unspecified"),
+                str(run.get("harness_version") or "unversioned"),
+                str(run.get("nudge_policy") or "none"),
+                str(int(run.get("nudge_retries_max") or 0)),
             ]
         )
         for s in run.get("samples") or []:

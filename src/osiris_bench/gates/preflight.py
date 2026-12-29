@@ -16,6 +16,7 @@ from osiris_bench.constants import (
     canonical_sha256,
     compute_settings_hash,
     normalize_eval_axis,
+    normalize_nudge_config,
     sanitize_public_value,
     utc_now,
 )
@@ -55,12 +56,20 @@ def detect_live_managed_fit(runtime_obs: dict[str, Any] | None) -> bool:
     """Return True when live non-synthetic runtime metadata shows server-managed --fit offload."""
     if not isinstance(runtime_obs, dict) or not runtime_obs:
         return False
-    props = runtime_obs.get("server_props")
-    if not isinstance(props, dict) or not props:
+    props = runtime_obs.get("server_props") if isinstance(runtime_obs.get("server_props"), dict) else {}
+    source = str(
+        runtime_obs.get("source")
+        or runtime_obs.get("resolution_source")
+        or props.get("source")
+        or ""
+    ).strip().lower()
+    if source == "synthetic" or props.get("synthetic") is True:
         return False
-    if str(runtime_obs.get("source") or props.get("source") or "").lower() == "synthetic":
-        return False
-    if props.get("synthetic") is True:
+    has_live_props = bool(props)
+    has_live_source = source in {"live", "launched_argv", "process_argv", "runtime_config"}
+    if not has_live_props and not has_live_source:
+        if runtime_obs.get("declared_fit") is True and runtime_obs.get("ready") is False:
+            return True
         return False
     argv = runtime_obs.get("argv")
     if isinstance(argv, (list, tuple)):
@@ -72,6 +81,8 @@ def detect_live_managed_fit(runtime_obs: dict[str, Any] | None) -> bool:
             return tokens[idx + 1].strip().lower() in {"on", "true", "1", "auto"}
         if tok.startswith("--fit="):
             return tok.split("=", 1)[1].strip().lower() in {"on", "true", "1", "auto"}
+    if runtime_obs.get("declared_fit") is True:
+        return True
     return False
 
 
@@ -97,8 +108,12 @@ class PreflightRequest:
     tool_protocol: str | None = None
     harness_id: str | None = None
     harness_version: str | None = None
+    harness_config_sha256: str | None = None
     isolation_mode: str | None = None
     layer_preset: str | None = None
+    available_presets: list[str] | None = None
+    nudge_policy: str | None = None
+    nudge_retries: int = 0
 
 
 def _issue(axis: str, code: str, message: str, *, severity: str = "block") -> dict[str, Any]:
@@ -133,10 +148,34 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
         eval_ctx["harness_id"] = "none"
     if req.harness_version:
         eval_ctx["harness_version"] = str(req.harness_version).strip()
+    if req.harness_config_sha256:
+        eval_ctx["harness_config_sha256"] = str(req.harness_config_sha256).strip()
     if req.isolation_mode:
         eval_ctx["isolation_mode"] = str(req.isolation_mode).strip()
     if req.layer_preset:
-        eval_ctx["layer_preset"] = str(req.layer_preset).strip()
+        clean_preset = str(req.layer_preset).strip()
+        eval_ctx["layer_preset"] = clean_preset
+        if req.available_presets:
+            allowed_presets = [str(p).strip() for p in req.available_presets if str(p).strip()]
+            if allowed_presets and clean_preset.lower() not in {p.lower() for p in allowed_presets}:
+                sel_ok = False
+                blockers.append(
+                    _issue(
+                        "selection",
+                        "invalid_layer_preset",
+                        f"Unknown layer_preset {clean_preset!r}; runtime advertises {allowed_presets}",
+                    )
+                )
+    try:
+        eff_nudge_policy, eff_nudge_retries = normalize_nudge_config(req.nudge_policy, req.nudge_retries)
+        eval_ctx["nudge_policy"] = eff_nudge_policy
+        eval_ctx["nudge_retries_max"] = eff_nudge_retries
+    except ValueError as exc:
+        sel_ok = False
+        code = "invalid_nudge_policy" if "nudge_policy" in str(exc) else "invalid_nudge_retries"
+        blockers.append(_issue("selection", code, str(exc)))
+        eval_ctx["nudge_policy"] = str(req.nudge_policy or "none")
+        eval_ctx["nudge_retries_max"] = 0
     axes["selection"] = {"status": "PASS" if sel_ok else "BLOCK"}
 
     # Axis 1: Hardware & runtime identity

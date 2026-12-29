@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -388,6 +389,9 @@ class IndexStore:
                     prompt_tokens INTEGER,
                     completion_tokens INTEGER,
                     thinking_tokens INTEGER,
+                    reasoning_content_chars INTEGER,
+                    thinking_tokens_basis TEXT,
+                    thinking_tokens_estimated INTEGER,
                     schema_enforcement_mode TEXT,
                     used_output_schema_count INTEGER,
                     eval_layer TEXT NOT NULL DEFAULT 'unspecified',
@@ -395,9 +399,27 @@ class IndexStore:
                     tool_protocol TEXT NOT NULL DEFAULT 'unspecified',
                     harness_id TEXT NOT NULL DEFAULT 'unspecified',
                     harness_version TEXT,
+                    harness_config_sha256 TEXT,
                     isolation_mode TEXT,
                     layer_preset TEXT,
                     harness_lift REAL,
+                    resolved_accuracy REAL,
+                    nudge_lift REAL,
+                    avg_turns_to_pass REAL,
+                    mean_nudges REAL,
+                    nudge_triggered_count INTEGER,
+                    nudge_recovered_count INTEGER,
+                    nudge_skipped_count INTEGER,
+                    nudge_tokens_total INTEGER,
+                    nudge_ms_total REAL,
+                    nudge_cost_usd_total REAL,
+                    resolved_sla_eligible INTEGER,
+                    ttc_ms_mean REAL,
+                    ttc_ms_p50 REAL,
+                    ttc_ms_p90 REAL,
+                    tokens_per_solved_task REAL,
+                    nudge_policy TEXT,
+                    nudge_retries_max INTEGER,
                     model_family TEXT,
                     arch_class TEXT,
                     quant_recipe TEXT,
@@ -431,6 +453,9 @@ class IndexStore:
                 "prompt_tokens": "INTEGER",
                 "completion_tokens": "INTEGER",
                 "thinking_tokens": "INTEGER",
+                "reasoning_content_chars": "INTEGER",
+                "thinking_tokens_basis": "TEXT",
+                "thinking_tokens_estimated": "INTEGER",
                 "schema_enforcement_mode": "TEXT",
                 "used_output_schema_count": "INTEGER",
                 "eval_layer": "TEXT NOT NULL DEFAULT 'unspecified'",
@@ -438,9 +463,27 @@ class IndexStore:
                 "tool_protocol": "TEXT NOT NULL DEFAULT 'unspecified'",
                 "harness_id": "TEXT NOT NULL DEFAULT 'unspecified'",
                 "harness_version": "TEXT",
+                "harness_config_sha256": "TEXT",
                 "isolation_mode": "TEXT",
                 "layer_preset": "TEXT",
                 "harness_lift": "REAL",
+                "resolved_accuracy": "REAL",
+                "nudge_lift": "REAL",
+                "avg_turns_to_pass": "REAL",
+                "mean_nudges": "REAL",
+                "nudge_triggered_count": "INTEGER",
+                "nudge_recovered_count": "INTEGER",
+                "nudge_skipped_count": "INTEGER",
+                "nudge_tokens_total": "INTEGER",
+                "nudge_ms_total": "REAL",
+                "nudge_cost_usd_total": "REAL",
+                "resolved_sla_eligible": "INTEGER",
+                "ttc_ms_mean": "REAL",
+                "ttc_ms_p50": "REAL",
+                "ttc_ms_p90": "REAL",
+                "tokens_per_solved_task": "REAL",
+                "nudge_policy": "TEXT",
+                "nudge_retries_max": "INTEGER",
                 "model_family": "TEXT",
                 "arch_class": "TEXT",
                 "quant_recipe": "TEXT",
@@ -496,7 +539,36 @@ class IndexStore:
             or harness_meta.get("adapter_id")
             or ("none" if eval_layer == "bare_model" else "unspecified")
         ).strip().lower() or "unspecified"
-        harness_version = eval_ctx.get("harness_version") or harness_meta.get("cli_version")
+        samples = campaign.get("samples") or []
+        warm_samples = [s for s in samples if s.get("phase") != "warmup"]
+        sample_harness_version = next(
+            (
+                str((s.get("metadata") or {}).get("harness_version")).strip()
+                for s in warm_samples
+                if (s.get("metadata") or {}).get("harness_version")
+            ),
+            None,
+        )
+        sample_harness_sha = next(
+            (
+                str((s.get("metadata") or {}).get("harness_config_sha256")).strip()
+                for s in warm_samples
+                if (s.get("metadata") or {}).get("harness_config_sha256")
+            ),
+            None,
+        )
+        harness_version = (
+            eval_ctx.get("harness_version")
+            or harness_meta.get("cli_version")
+            or runtime_obs_sum.get("harness_version")
+            or sample_harness_version
+        )
+        harness_config_sha256 = (
+            eval_ctx.get("harness_config_sha256")
+            or harness_meta.get("harness_config_sha256")
+            or runtime_obs_sum.get("harness_config_sha256")
+            or sample_harness_sha
+        )
         isolation_mode = eval_ctx.get("isolation_mode") or harness_meta.get("isolation_mode")
         layer_preset = eval_ctx.get("layer_preset") or runtime_obs_sum.get("layer_preset")
         fpa_val = verdict.get("first_pass_accuracy")
@@ -505,8 +577,6 @@ class IndexStore:
         if harness_lift is None and isinstance(fpa_val, (int, float)) and isinstance(rca_val, (int, float)):
             harness_lift = round(float(rca_val) - float(fpa_val), 4)
         stab = (verdict.get("checks") or {}).get("repetition_stability") or {}
-        samples = campaign.get("samples") or []
-        warm_samples = [s for s in samples if s.get("phase") != "warmup"]
         pack_ids = list(campaign.get("probe_pack_ids") or sorted({str(s.get("pack_id")) for s in warm_samples if s.get("pack_id")}))
         unique_probe_keys = sorted(
             {
@@ -518,16 +588,30 @@ class IndexStore:
         pack_set_hash = compute_pack_set_hash(unique_probe_keys) if unique_probe_keys else None
 
         think_vals: list[int] = []
+        reasoning_chars_vals: list[int] = []
+        think_est_vals: list[int] = []
         schema_modes: set[str] = set()
         used_schema_count = 0
         saw_schema_flag = False
         for s in warm_samples:
             md = s.get("metadata") or {}
+            reported_tk: int | None = None
             for tk in ("thinking_tokens", "reasoning_output_tokens", "reasoning_tokens"):
                 tv = md.get(tk)
-                if isinstance(tv, (int, float)):
-                    think_vals.append(int(tv))
+                if isinstance(tv, (int, float)) and not isinstance(tv, bool) and tv >= 0:
+                    reported_tk = int(tv)
+                    think_vals.append(reported_tk)
                     break
+            rc = md.get("reasoning_content_chars")
+            if isinstance(rc, (int, float)) and not isinstance(rc, bool) and rc >= 0:
+                rc_int = int(rc)
+                reasoning_chars_vals.append(rc_int)
+                if reported_tk is None and rc_int > 0:
+                    est_raw = md.get("thinking_tokens_estimated")
+                    if isinstance(est_raw, int) and not isinstance(est_raw, bool) and est_raw >= 0:
+                        think_est_vals.append(est_raw)
+                    else:
+                        think_est_vals.append(int(math.ceil(rc_int / 4)))
             sm = md.get("schema_enforcement_mode")
             if sm:
                 schema_modes.add(str(sm))
@@ -536,6 +620,16 @@ class IndexStore:
                 if md["used_output_schema"]:
                     used_schema_count += 1
         thinking_tokens = sum(think_vals) if think_vals else None
+        reasoning_content_chars = sum(reasoning_chars_vals) if reasoning_chars_vals else None
+        if think_vals:
+            thinking_tokens_basis: str | None = "reported"
+            thinking_tokens_estimated: int | None = None
+        elif think_est_vals:
+            thinking_tokens_basis = "estimated"
+            thinking_tokens_estimated = sum(think_est_vals)
+        else:
+            thinking_tokens_basis = None
+            thinking_tokens_estimated = None
         schema_enforcement_mode = ",".join(sorted(schema_modes)) if schema_modes else None
         used_output_schema_count = used_schema_count if saw_schema_flag else None
 
@@ -614,6 +708,9 @@ class IndexStore:
             "prompt_tokens": _sum_opt("prompt_tokens", as_int=True),
             "completion_tokens": _sum_opt("completion_tokens", as_int=True),
             "thinking_tokens": thinking_tokens,
+            "reasoning_content_chars": reasoning_content_chars,
+            "thinking_tokens_basis": thinking_tokens_basis,
+            "thinking_tokens_estimated": thinking_tokens_estimated,
             "schema_enforcement_mode": schema_enforcement_mode,
             "used_output_schema_count": used_output_schema_count,
             "eval_layer": eval_layer,
@@ -621,9 +718,35 @@ class IndexStore:
             "tool_protocol": tool_protocol,
             "harness_id": harness_id,
             "harness_version": str(harness_version) if harness_version is not None else None,
+            "harness_config_sha256": str(harness_config_sha256) if harness_config_sha256 is not None else None,
             "isolation_mode": str(isolation_mode) if isolation_mode is not None else None,
             "layer_preset": str(layer_preset) if layer_preset is not None else None,
             "harness_lift": float(harness_lift) if isinstance(harness_lift, (int, float)) else None,
+            "resolved_accuracy": verdict.get("resolved_accuracy", rca_val),
+            "nudge_lift": verdict.get("nudge_lift"),
+            "avg_turns_to_pass": verdict.get("avg_turns_to_pass"),
+            "mean_nudges": verdict.get("mean_nudges"),
+            "nudge_triggered_count": verdict.get("nudge_triggered_count"),
+            "nudge_recovered_count": verdict.get("nudge_recovered_count"),
+            "nudge_skipped_count": verdict.get("nudge_skipped_count"),
+            "nudge_tokens_total": verdict.get("nudge_tokens_total"),
+            "nudge_ms_total": verdict.get("nudge_ms_total"),
+            "nudge_cost_usd_total": verdict.get("nudge_cost_usd_total"),
+            "resolved_sla_eligible": (
+                None
+                if verdict.get("resolved_sla_eligible") is None
+                else int(bool(verdict.get("resolved_sla_eligible")))
+            ),
+            "ttc_ms_mean": verdict.get("ttc_ms_mean"),
+            "ttc_ms_p50": verdict.get("ttc_ms_p50"),
+            "ttc_ms_p90": verdict.get("ttc_ms_p90"),
+            "tokens_per_solved_task": verdict.get("tokens_per_solved_task"),
+            "nudge_policy": verdict.get("nudge_policy") or eval_ctx.get("nudge_policy") or "none",
+            "nudge_retries_max": (
+                int(verdict.get("nudge_retries_max"))
+                if isinstance(verdict.get("nudge_retries_max"), int)
+                else int(eval_ctx.get("nudge_retries_max") or 0)
+            ),
             "model_family": mq_meta["model_family"],
             "arch_class": mq_meta["arch_class"],
             "quant_recipe": mq_meta["quant_recipe"],
@@ -646,9 +769,15 @@ class IndexStore:
                     first_pass_accuracy, recovered_accuracy, avg_decode_tps, tps_cv_pct,
                     cross_probe_tps_cv_pct, tps_basis, tps_sla_enforced, pack_ids_json,
                     pack_set_hash, probe_count, cost_usd, total_ms, prompt_tokens,
-                    completion_tokens, thinking_tokens, schema_enforcement_mode,
+                    completion_tokens, thinking_tokens, reasoning_content_chars,
+                    thinking_tokens_basis, thinking_tokens_estimated, schema_enforcement_mode,
                     used_output_schema_count, eval_layer, tool_surface, tool_protocol,
-                    harness_id, harness_version, isolation_mode, layer_preset, harness_lift,
+                    harness_id, harness_version, harness_config_sha256, isolation_mode,
+                    layer_preset, harness_lift, resolved_accuracy, nudge_lift, avg_turns_to_pass,
+                    mean_nudges, nudge_triggered_count, nudge_recovered_count, nudge_skipped_count,
+                    nudge_tokens_total, nudge_ms_total, nudge_cost_usd_total, resolved_sla_eligible,
+                    ttc_ms_mean, ttc_ms_p50, ttc_ms_p90, tokens_per_solved_task,
+                    nudge_policy, nudge_retries_max,
                     model_family, arch_class, quant_recipe, quant_tier_bits, fit_regime_hint,
                     timeout_rate, max_tool_retries, memory_slices_json, integrity_flags_json,
                     warnings_json, dossier_sha256, samples_json
@@ -658,9 +787,15 @@ class IndexStore:
                     :first_pass_accuracy, :recovered_accuracy, :avg_decode_tps, :tps_cv_pct,
                     :cross_probe_tps_cv_pct, :tps_basis, :tps_sla_enforced, :pack_ids_json,
                     :pack_set_hash, :probe_count, :cost_usd, :total_ms, :prompt_tokens,
-                    :completion_tokens, :thinking_tokens, :schema_enforcement_mode,
+                    :completion_tokens, :thinking_tokens, :reasoning_content_chars,
+                    :thinking_tokens_basis, :thinking_tokens_estimated, :schema_enforcement_mode,
                     :used_output_schema_count, :eval_layer, :tool_surface, :tool_protocol,
-                    :harness_id, :harness_version, :isolation_mode, :layer_preset, :harness_lift,
+                    :harness_id, :harness_version, :harness_config_sha256, :isolation_mode,
+                    :layer_preset, :harness_lift, :resolved_accuracy, :nudge_lift, :avg_turns_to_pass,
+                    :mean_nudges, :nudge_triggered_count, :nudge_recovered_count, :nudge_skipped_count,
+                    :nudge_tokens_total, :nudge_ms_total, :nudge_cost_usd_total, :resolved_sla_eligible,
+                    :ttc_ms_mean, :ttc_ms_p50, :ttc_ms_p90, :tokens_per_solved_task,
+                    :nudge_policy, :nudge_retries_max,
                     :model_family, :arch_class, :quant_recipe, :quant_tier_bits, :fit_regime_hint,
                     :timeout_rate, :max_tool_retries, :memory_slices_json, :integrity_flags_json,
                     :warnings_json, :dossier_sha256, :samples_json
@@ -689,6 +824,9 @@ class IndexStore:
                     prompt_tokens=excluded.prompt_tokens,
                     completion_tokens=excluded.completion_tokens,
                     thinking_tokens=excluded.thinking_tokens,
+                    reasoning_content_chars=excluded.reasoning_content_chars,
+                    thinking_tokens_basis=excluded.thinking_tokens_basis,
+                    thinking_tokens_estimated=excluded.thinking_tokens_estimated,
                     schema_enforcement_mode=excluded.schema_enforcement_mode,
                     used_output_schema_count=excluded.used_output_schema_count,
                     eval_layer=excluded.eval_layer,
@@ -696,9 +834,27 @@ class IndexStore:
                     tool_protocol=excluded.tool_protocol,
                     harness_id=excluded.harness_id,
                     harness_version=excluded.harness_version,
+                    harness_config_sha256=excluded.harness_config_sha256,
                     isolation_mode=excluded.isolation_mode,
                     layer_preset=excluded.layer_preset,
                     harness_lift=excluded.harness_lift,
+                    resolved_accuracy=excluded.resolved_accuracy,
+                    nudge_lift=excluded.nudge_lift,
+                    avg_turns_to_pass=excluded.avg_turns_to_pass,
+                    mean_nudges=excluded.mean_nudges,
+                    nudge_triggered_count=excluded.nudge_triggered_count,
+                    nudge_recovered_count=excluded.nudge_recovered_count,
+                    nudge_skipped_count=excluded.nudge_skipped_count,
+                    nudge_tokens_total=excluded.nudge_tokens_total,
+                    nudge_ms_total=excluded.nudge_ms_total,
+                    nudge_cost_usd_total=excluded.nudge_cost_usd_total,
+                    resolved_sla_eligible=excluded.resolved_sla_eligible,
+                    ttc_ms_mean=excluded.ttc_ms_mean,
+                    ttc_ms_p50=excluded.ttc_ms_p50,
+                    ttc_ms_p90=excluded.ttc_ms_p90,
+                    tokens_per_solved_task=excluded.tokens_per_solved_task,
+                    nudge_policy=excluded.nudge_policy,
+                    nudge_retries_max=excluded.nudge_retries_max,
                     model_family=excluded.model_family,
                     arch_class=excluded.arch_class,
                     quant_recipe=excluded.quant_recipe,
@@ -799,6 +955,8 @@ class IndexStore:
             item["integrity_flags"] = json.loads(item.pop("integrity_flags_json", "[]") or "[]")
             item["warnings"] = json.loads(item.pop("warnings_json", "[]") or "[]")
             item["promotion_eligible"] = bool(item["promotion_eligible"])
+            if item.get("resolved_sla_eligible") is not None:
+                item["resolved_sla_eligible"] = bool(item["resolved_sla_eligible"])
             if item.get("tps_sla_enforced") is not None:
                 item["tps_sla_enforced"] = bool(item["tps_sla_enforced"])
             out.append(item)
@@ -891,12 +1049,14 @@ class IndexStore:
         allow_mixed_layers: bool = False,
         eval_layer: str | None = None,
         tool_surface: str | None = None,
+        nudge_policy: str | None = None,
     ) -> dict[str, Any]:
-        """Group indexed runs by (pack_set_hash, eval_layer, tool_surface, tool_protocol) with 95% Wilson CIs."""
+        """Group indexed runs by (pack_set_hash, eval_layer, tool_surface, tool_protocol, harness_id, harness_version, nudge_policy, nudge_retries_max) with 95% Wilson CIs."""
         runs = self.list_runs()
         groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
         layer_filter = str(eval_layer).strip().lower() if eval_layer else None
         surface_filter = str(tool_surface).strip().lower() if tool_surface else None
+        nudge_filter = str(nudge_policy).strip().lower() if nudge_policy else None
         for r in runs:
             if not include_failed and r["verdict"] == "FAILED":
                 continue
@@ -906,9 +1066,13 @@ class IndexStore:
             el = str(r.get("eval_layer") or "unspecified").lower()
             ts = str(r.get("tool_surface") or "unspecified").lower()
             tp = str(r.get("tool_protocol") or "unspecified").lower()
+            np_str = str(r.get("nudge_policy") or "none").lower()
+            nr_max = int(r.get("nudge_retries_max") or 0)
             if layer_filter and el != layer_filter:
                 continue
             if surface_filter and ts != surface_filter:
+                continue
+            if nudge_filter and np_str != nudge_filter:
                 continue
             warm = [s for s in r.get("samples") or [] if s.get("phase") != "warmup"]
             passed = sum(1 for s in warm if (s.get("scorer_receipt") or {}).get("first_pass_ok") is True)
@@ -922,6 +1086,8 @@ class IndexStore:
             probe_count = int(r.get("probe_count") or 0)
             est_reps = round(total / probe_count, 2) if probe_count > 0 else 0.0
             ci = wilson_ci_95(passed, total)
+            hid = str(r.get("harness_id") or "unspecified").lower()
+            hver = str(r.get("harness_version") or "unversioned")
             entry = {
                 "run_id": r["run_id"],
                 "model_id": r["model_id"],
@@ -930,7 +1096,9 @@ class IndexStore:
                 "eval_layer": el,
                 "tool_surface": ts,
                 "tool_protocol": tp,
-                "harness_id": str(r.get("harness_id") or "unspecified").lower(),
+                "harness_id": hid,
+                "harness_version": r.get("harness_version"),
+                "harness_config_sha256": r.get("harness_config_sha256"),
                 "layer_preset": r.get("layer_preset"),
                 "verdict": r["verdict"],
                 "pack_ids": r.get("pack_ids") or [],
@@ -941,18 +1109,42 @@ class IndexStore:
                 "est_repetitions": est_reps,
                 "pass_rate": round(passed / total, 4) if total else None,
                 "recovered_rate": round(recovered / total, 4) if total else None,
+                "resolved_accuracy": r.get("resolved_accuracy"),
+                "nudge_lift": (
+                    r.get("nudge_lift")
+                    if r.get("nudge_lift") is not None
+                    else (round((recovered - passed) / total, 4) if total else None)
+                ),
+                "avg_turns_to_pass": r.get("avg_turns_to_pass"),
+                "mean_nudges": r.get("mean_nudges"),
+                "nudge_triggered_count": r.get("nudge_triggered_count"),
+                "nudge_recovered_count": r.get("nudge_recovered_count"),
+                "nudge_skipped_count": r.get("nudge_skipped_count"),
+                "nudge_tokens_total": r.get("nudge_tokens_total"),
+                "nudge_ms_total": r.get("nudge_ms_total"),
+                "nudge_cost_usd_total": r.get("nudge_cost_usd_total"),
+                "resolved_sla_eligible": r.get("resolved_sla_eligible"),
+                "ttc_ms_mean": r.get("ttc_ms_mean"),
+                "ttc_ms_p50": r.get("ttc_ms_p50"),
+                "ttc_ms_p90": r.get("ttc_ms_p90"),
+                "tokens_per_solved_task": r.get("tokens_per_solved_task"),
+                "nudge_policy": np_str,
+                "nudge_retries_max": nr_max,
                 "harness_lift": round((recovered - passed) / total, 4) if total else None,
                 "wilson_ci_95": list(ci) if ci else None,
                 "total_ms": r.get("total_ms"),
                 "avg_decode_tps": r.get("avg_decode_tps"),
                 "tps_basis": r.get("tps_basis"),
                 "thinking_tokens": r.get("thinking_tokens"),
+                "reasoning_content_chars": r.get("reasoning_content_chars"),
+                "thinking_tokens_basis": r.get("thinking_tokens_basis"),
+                "thinking_tokens_estimated": r.get("thinking_tokens_estimated"),
                 "completion_tokens": r.get("completion_tokens"),
                 "cost_usd": r.get("cost_usd"),
                 "schema_enforcement_mode": r.get("schema_enforcement_mode"),
                 "used_output_schema_count": r.get("used_output_schema_count"),
             }
-            group_key = (psh,) if allow_mixed_layers else (psh, el, ts, tp)
+            group_key = (psh,) if allow_mixed_layers else (psh, el, ts, tp, hid, hver, np_str, str(nr_max))
             groups.setdefault(group_key, []).append(entry)
 
         out_groups: list[dict[str, Any]] = []
@@ -963,11 +1155,29 @@ class IndexStore:
                     (e["total_ms"] if e["total_ms"] is not None else float("inf")),
                 )
             )
-            distinct_strata = sorted({(e["eval_layer"], e["tool_surface"], e["tool_protocol"]) for e in entries})
+            distinct_strata = sorted(
+                {
+                    (
+                        e["eval_layer"],
+                        e["tool_surface"],
+                        e["tool_protocol"],
+                        e["harness_id"],
+                        str(e.get("harness_version") or "unversioned"),
+                        str(e.get("nudge_policy") or "none"),
+                        str(e.get("nudge_retries_max") or 0),
+                    )
+                    for e in entries
+                }
+            )
+            distinct_nudge = sorted({(str(e.get("nudge_policy") or "none"), int(e.get("nudge_retries_max") or 0)) for e in entries})
             advisories: list[str] = []
             if allow_mixed_layers and len(distinct_strata) > 1:
                 advisories.append(
-                    f"confounded_layers_warning: mixing {len(distinct_strata)} distinct (eval_layer, tool_surface, tool_protocol) strata"
+                    f"confounded_layers_warning: mixing {len(distinct_strata)} distinct (eval_layer, tool_surface, tool_protocol, harness_version, nudge_policy, nudge_retries_max) strata"
+                )
+            if allow_mixed_layers and len(distinct_nudge) > 1:
+                advisories.append(
+                    f"confounded_nudge_policy_warning: mixing {len(distinct_nudge)} nudge policies ({distinct_nudge})"
                 )
             # Flag overlapping 95% Wilson CIs when repetitions < 3.
             for i in range(len(entries)):
@@ -987,6 +1197,10 @@ class IndexStore:
                 "eval_layer": gkey[1] if len(gkey) > 1 else "mixed",
                 "tool_surface": gkey[2] if len(gkey) > 2 else "mixed",
                 "tool_protocol": gkey[3] if len(gkey) > 3 else "mixed",
+                "harness_id": gkey[4] if len(gkey) > 4 else "mixed",
+                "harness_version": gkey[5] if len(gkey) > 5 else "mixed",
+                "nudge_policy": gkey[6] if len(gkey) > 6 else "mixed",
+                "nudge_retries_max": int(gkey[7]) if len(gkey) > 7 else None,
                 "pack_ids": entries[0]["pack_ids"] if entries else [],
                 "probe_count": entries[0]["probe_count"] if entries else 0,
                 "runs": entries,

@@ -34,6 +34,12 @@ SAFE_RUNTIME_OBS_KEYS = (
     "tool_surface",
     "tool_protocol",
     "harness_id",
+    "harness_version",
+    "harness_config_sha256",
+    "available_presets",
+    "declared_fit",
+    "state",
+    "ready",
     "layer_preset",
     "layers_active",
     "harness_events",
@@ -58,6 +64,10 @@ def summarize_runtime_obs(runtime_obs: dict[str, Any] | None) -> dict[str, Any]:
             cleaned = sanitize_public_value(raw_val, max_depth=1, max_items=1, max_str=512)
             if cleaned is not DROP_VALUE:
                 summary[key] = cleaned
+        elif isinstance(raw_val, list):
+            cleaned = sanitize_public_value(raw_val, max_depth=2, max_items=64, max_str=128)
+            if cleaned is not DROP_VALUE:
+                summary[key] = cleaned
     return summary
 
 
@@ -69,6 +79,7 @@ def write_receipt_bundle(
     probe_results: list[dict[str, Any]],
     postflight_verdict: dict[str, Any],
     runtime_obs: dict[str, Any] | None = None,
+    eval_context_override: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Write preflight_dossier.json, campaign.json, postflight_verdict.json, and quality-samples/."""
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -93,13 +104,18 @@ def write_receipt_bundle(
             "probe_id": probe_id,
             "rubric_sha256": row.get("rubric_sha256"),
             "repeat_index": rep_idx,
-            "outcome": "failed" if row.get("error") else "completed",
+            "outcome": (
+                str((row.get("metadata") or {}).get("outcome"))
+                if (row.get("metadata") or {}).get("outcome")
+                else ("failed" if row.get("error") else "completed")
+            ),
             "error": row.get("error"),
             "scorer_receipt": {
                 "first_pass_ok": row.get("first_pass_ok"),
                 "recovered_ok": row.get("recovered_ok"),
                 "detail": row.get("detail"),
                 "finish_reason": row.get("finish_reason"),
+                "final_finish_reason": (row.get("metadata") or {}).get("final_finish_reason") or row.get("finish_reason"),
             },
             "normalized_result": {
                 "prompt_tokens": row.get("prompt_tokens"),
@@ -123,7 +139,7 @@ def write_receipt_bundle(
         "run_id": run_id,
         "dossier_sha256": dossier.get("dossier_sha256"),
         "target": target,
-        "eval_context": target.get("eval_context") or {},
+        "eval_context": dict(eval_context_override) if isinstance(eval_context_override, dict) else (target.get("eval_context") or {}),
         "mode": dossier.get("mode"),
         "role_id": (dossier.get("role_spec") or {}).get("role_id"),
         "probe_pack_ids": dossier.get("probe_pack_ids") or [],

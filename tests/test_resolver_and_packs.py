@@ -58,6 +58,7 @@ def test_deterministic_graders() -> None:
 
 def test_pipeline_runs_external_pack_by_file_path(tmp_path) -> None:
     import json
+
     from osiris_bench.adapters.base import BaseRuntimeAdapter, InferenceResult
     from osiris_bench.constants import canonical_sha256
     from osiris_bench.pipeline import OsirisPipeline

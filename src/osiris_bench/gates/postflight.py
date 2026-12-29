@@ -18,9 +18,26 @@ def _check_telemetry_integrity(telemetry: dict[str, Any]) -> dict[str, Any]:
     return {"status": "FAILED" if errors else "VERIFIED", "errors": errors}
 
 
+def _percentile(values: list[float], pct: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return round(ordered[0], 2)
+    rank = (pct / 100.0) * (len(ordered) - 1)
+    lo = int(math.floor(rank))
+    hi = int(math.ceil(rank))
+    if lo == hi:
+        return round(ordered[lo], 2)
+    frac = rank - lo
+    return round(ordered[lo] + (ordered[hi] - ordered[lo]) * frac, 2)
+
+
 def _check_first_pass_grading(
     role_spec: dict[str, Any],
     probe_results: list[dict[str, Any]],
+    *,
+    eval_ctx: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], float | None, float | None]:
     warm = [r for r in probe_results if r.get("phase", "warm") != "warmup"]
     if not warm:
@@ -36,16 +53,106 @@ def _check_first_pass_grading(
         errors.append(f"first_pass_accuracy ({fpa:.4f}) < role SLA ({min_acc:.4f})")
     if truncated > 0:
         errors.append(f"{truncated} measured probe(s) truncated at max_tokens (finish_reason='length')")
+
+    turns_solved: list[int] = []
+    ttc_vals: list[float] = []
+    total_tokens = 0
+    saw_tokens = False
+    nudge_policies: set[str] = set()
+    nudge_attempts_sum = 0
+    nudge_triggered_count = 0
+    nudge_recovered_count = 0
+    nudge_skipped_count = 0
+    nudge_tokens_total = 0
+    nudge_ms_total = 0.0
+    nudge_cost_total = 0.0
+    saw_nudge_cost = False
+    for r in warm:
+        md = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+        if md.get("nudge_policy"):
+            nudge_policies.add(str(md["nudge_policy"]))
+        n_att = md.get("nudge_attempts")
+        if isinstance(n_att, int) and not isinstance(n_att, bool) and n_att > 0:
+            nudge_attempts_sum += n_att
+            nudge_triggered_count += 1
+            if r.get("first_pass_ok") is False and r.get("recovered_ok") is True:
+                nudge_recovered_count += 1
+        if md.get("nudge_skip_reason"):
+            nudge_skipped_count += 1
+        n_pt = md.get("nudge_prompt_tokens")
+        n_ct = md.get("nudge_completion_tokens")
+        if isinstance(n_pt, (int, float)) and not isinstance(n_pt, bool):
+            nudge_tokens_total += int(n_pt)
+        if isinstance(n_ct, (int, float)) and not isinstance(n_ct, bool):
+            nudge_tokens_total += int(n_ct)
+        n_ms = md.get("nudge_ms")
+        if isinstance(n_ms, (int, float)) and not isinstance(n_ms, bool):
+            nudge_ms_total += float(n_ms)
+        n_cost = md.get("nudge_cost_usd")
+        if isinstance(n_cost, (int, float)) and not isinstance(n_cost, bool):
+            nudge_cost_total += float(n_cost)
+            saw_nudge_cost = True
+        ttc = md.get("ttc_ms")
+        if not isinstance(ttc, (int, float)) or isinstance(ttc, bool):
+            ttc = r.get("total_ms")
+        if isinstance(ttc, (int, float)) and not isinstance(ttc, bool) and float(ttc) >= 0:
+            ttc_vals.append(float(ttc))
+        pt = r.get("prompt_tokens")
+        ct = r.get("completion_tokens")
+        if isinstance(pt, (int, float)) and not isinstance(pt, bool):
+            total_tokens += int(pt)
+            saw_tokens = True
+        if isinstance(ct, (int, float)) and not isinstance(ct, bool):
+            total_tokens += int(ct)
+            saw_tokens = True
+        solved = r.get("recovered_ok") is True or r.get("first_pass_ok") is True
+        if solved:
+            ttp = md.get("turns_to_pass")
+            if isinstance(ttp, int) and not isinstance(ttp, bool) and ttp >= 1:
+                turns_solved.append(ttp)
+            else:
+                turns_solved.append(1)
+
+    ctx = eval_ctx or {}
+    nudge_policy = str(ctx.get("nudge_policy") or (",".join(sorted(nudge_policies)) if nudge_policies else "none"))
+    raw_max = ctx.get("nudge_retries_max")
+    nudge_retries_max = int(raw_max) if isinstance(raw_max, int) and not isinstance(raw_max, bool) else 0
+    avg_turns = round(sum(turns_solved) / len(turns_solved), 3) if turns_solved else None
+    ttc_mean = round(sum(ttc_vals) / len(ttc_vals), 2) if ttc_vals else None
+    ttc_p50 = _percentile(ttc_vals, 50.0)
+    ttc_p90 = _percentile(ttc_vals, 90.0)
+    tokens_per_solved = round(total_tokens / rec_ok, 2) if (rec_ok > 0 and saw_tokens) else None
+    mean_nudges = round(nudge_attempts_sum / len(warm), 3)
+    nudge_lift = round(rca - fpa, 4)
+
     return (
         {
             "status": "FAILED" if errors else "VERIFIED",
             "measured_count": len(warm),
             "first_pass_ok_count": first_ok,
+            "resolved_ok_count": rec_ok,
             "truncated_count": truncated,
             "first_pass_accuracy": fpa,
             "recovered_accuracy": rca,
+            "resolved_accuracy": rca,
+            "nudge_lift": nudge_lift,
+            "avg_turns_to_pass": avg_turns,
+            "mean_nudges": mean_nudges,
+            "nudge_triggered_count": nudge_triggered_count,
+            "nudge_recovered_count": nudge_recovered_count,
+            "nudge_skipped_count": nudge_skipped_count,
+            "nudge_tokens_total": nudge_tokens_total,
+            "nudge_ms_total": round(nudge_ms_total, 2),
+            "nudge_cost_usd_total": round(nudge_cost_total, 6) if saw_nudge_cost else None,
+            "ttc_ms_mean": ttc_mean,
+            "ttc_ms_p50": ttc_p50,
+            "ttc_ms_p90": ttc_p90,
+            "tokens_per_solved_task": tokens_per_solved,
+            "nudge_policy": nudge_policy,
+            "nudge_retries_max": nudge_retries_max,
             "recovery_attempted": any(
-                r.get("recovered_ok") is not None and r.get("recovered_ok") != r.get("first_pass_ok")
+                (r.get("recovered_ok") is not None and r.get("recovered_ok") != r.get("first_pass_ok"))
+                or int((r.get("metadata") or {}).get("nudge_attempts") or 0) > 0
                 for r in warm
             ),
             "errors": errors,
@@ -165,10 +272,11 @@ def verify_postflight(
     mode = str(dossier.get("mode") or "remote")
     runtime_id = str(target.get("runtime_id") or "openai_compat")
 
+    eval_ctx = target.get("eval_context") if isinstance(target.get("eval_context"), dict) else {}
     c1 = _check_telemetry_integrity(telemetry or {})
     adapter_fn = get_conformance_adapter(runtime_id)
     c2 = adapter_fn(target.get("settings") or {}, runtime_obs or {})
-    c3, fpa, rca = _check_first_pass_grading(role_spec, probe_results)
+    c3, fpa, rca = _check_first_pass_grading(role_spec, probe_results, eval_ctx=eval_ctx)
     c4 = _check_repetition_stability(role_spec, probe_results)
     c5 = _check_teardown_settle(teardown)
     c6 = _check_layer_isolation(target, runtime_obs or {})
@@ -179,6 +287,27 @@ def verify_postflight(
         reasons.extend(chk.get("errors") or [])
     if mode != "remote" or c2.get("status") == "FAILED":
         reasons.extend(c2.get("mismatches") or [])
+
+    role_slas = (role_spec.get("slas") or {}) if isinstance(role_spec, dict) else {}
+    resolved_sla_min = role_slas.get("resolved_accuracy_min")
+    max_turns_sla = role_slas.get("avg_turns_to_pass_max")
+    resolved_sla_eligible: bool | None = None
+    if resolved_sla_min is not None or max_turns_sla is not None:
+        other_ok = (
+            "FAILED" not in {c1["status"], c4["status"], c5["status"], c6["status"]}
+            and c2["status"] != "FAILED"
+            and c2["status"] != "APPLIED_UNVERIFIED"
+            and not (mode == "remote" and c2["status"] == "APPLIED_UNVERIFIED")
+        )
+        res_acc_val = c3.get("resolved_accuracy")
+        avg_turns_val = c3.get("avg_turns_to_pass")
+        acc_ok = True if resolved_sla_min is None else (
+            isinstance(res_acc_val, (int, float)) and float(res_acc_val) >= float(resolved_sla_min)
+        )
+        turns_ok = True if max_turns_sla is None else (
+            isinstance(avg_turns_val, (int, float)) and float(avg_turns_val) <= float(max_turns_sla)
+        )
+        resolved_sla_eligible = bool(other_ok and acc_ok and turns_ok)
 
     if "FAILED" in {c1["status"], c3["status"], c4["status"], c5["status"], c6["status"]} or c2["status"] == "FAILED":
         verdict = "FAILED"
@@ -192,8 +321,9 @@ def verify_postflight(
     else:
         eval_ctx = target.get("eval_context") if isinstance(target.get("eval_context"), dict) else {}
         declared_layer = str(eval_ctx.get("eval_layer") or "unspecified").strip().lower()
+        nudge_max = int(c3.get("nudge_retries_max") or 0)
         verdict = "VERIFIED"
-        promotion_eligible = declared_layer in {"bare_model", "unspecified", ""}
+        promotion_eligible = (declared_layer in {"bare_model", "unspecified", ""}) and (nudge_max == 0)
 
     return {
         "schema_version": SCHEMA_POSTFLIGHT,
@@ -203,8 +333,25 @@ def verify_postflight(
         "mode": mode,
         "verdict": verdict,
         "promotion_eligible": promotion_eligible,
+        "resolved_sla_eligible": resolved_sla_eligible,
         "first_pass_accuracy": fpa,
         "recovered_accuracy": rca,
+        "resolved_accuracy": c3.get("resolved_accuracy"),
+        "nudge_lift": c3.get("nudge_lift"),
+        "avg_turns_to_pass": c3.get("avg_turns_to_pass"),
+        "mean_nudges": c3.get("mean_nudges"),
+        "nudge_triggered_count": c3.get("nudge_triggered_count", 0),
+        "nudge_recovered_count": c3.get("nudge_recovered_count", 0),
+        "nudge_skipped_count": c3.get("nudge_skipped_count", 0),
+        "nudge_tokens_total": c3.get("nudge_tokens_total", 0),
+        "nudge_ms_total": c3.get("nudge_ms_total", 0.0),
+        "nudge_cost_usd_total": c3.get("nudge_cost_usd_total"),
+        "ttc_ms_mean": c3.get("ttc_ms_mean"),
+        "ttc_ms_p50": c3.get("ttc_ms_p50"),
+        "ttc_ms_p90": c3.get("ttc_ms_p90"),
+        "tokens_per_solved_task": c3.get("tokens_per_solved_task"),
+        "nudge_policy": c3.get("nudge_policy", "none"),
+        "nudge_retries_max": c3.get("nudge_retries_max", 0),
         "harness_lift": harness_lift,
         "checks": {
             "telemetry_integrity": c1,

@@ -34,6 +34,7 @@ def _infer_eval_context(
     tool_protocol: str | None,
     harness_id: str | None,
     layer_preset: str | None,
+    nudge_retries: int = 0,
 ) -> dict[str, str | None]:
     """Derive honest default (eval_layer, tool_surface, tool_protocol, harness_id) metadata."""
     opts = adapter_options or {}
@@ -164,6 +165,8 @@ class OsirisPipeline:
         tool_protocol: str | None = None,
         harness_id: str | None = None,
         layer_preset: str | None = None,
+        nudge_policy: str | None = None,
+        nudge_retries: int | None = None,
         runtime_obs_override: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         hw = hardware or detect_hardware()
@@ -227,7 +230,11 @@ class OsirisPipeline:
             tool_protocol=tool_protocol,
             harness_id=harness_id,
             layer_preset=layer_preset,
+            nudge_retries=int(nudge_retries or 0),
         )
+        obs_presets = pre_obs.get("available_presets") if isinstance(pre_obs.get("available_presets"), list) else None
+        obs_harness_ver = str(pre_obs.get("harness_version") or "").strip() or None
+        obs_harness_sha = str(pre_obs.get("harness_config_sha256") or "").strip() or None
         dossier = run_preflight(
             PreflightRequest(
                 model_id=model_id,
@@ -249,7 +256,12 @@ class OsirisPipeline:
                 tool_surface=eval_ctx["tool_surface"],
                 tool_protocol=eval_ctx["tool_protocol"],
                 harness_id=eval_ctx["harness_id"],
+                harness_version=obs_harness_ver,
+                harness_config_sha256=obs_harness_sha,
                 layer_preset=eval_ctx["layer_preset"],
+                available_presets=obs_presets,
+                nudge_policy=nudge_policy,
+                nudge_retries=0 if nudge_retries is None else int(nudge_retries),
             )
         )
         return dossier, resolved_full
@@ -276,6 +288,8 @@ class OsirisPipeline:
         tool_protocol: str | None = None,
         harness_id: str | None = None,
         layer_preset: str | None = None,
+        nudge_policy: str | None = None,
+        nudge_retries: int | None = None,
     ) -> dict[str, Any]:
         dossier, _ = self._preflight_with_resolved(
             model_id=model_id,
@@ -297,6 +311,8 @@ class OsirisPipeline:
             tool_protocol=tool_protocol,
             harness_id=harness_id,
             layer_preset=layer_preset,
+            nudge_policy=nudge_policy,
+            nudge_retries=nudge_retries,
         )
         return dossier
 
@@ -323,6 +339,8 @@ class OsirisPipeline:
         tool_protocol: str | None = None,
         harness_id: str | None = None,
         layer_preset: str | None = None,
+        nudge_policy: str | None = None,
+        nudge_retries: int | None = None,
         run_id: str | None = None,
         output_dir: Path | None = None,
     ) -> dict[str, Any]:
@@ -350,6 +368,8 @@ class OsirisPipeline:
             tool_protocol=tool_protocol,
             harness_id=harness_id,
             layer_preset=layer_preset,
+            nudge_policy=nudge_policy,
+            nudge_retries=nudge_retries,
         )
         if dossier.get("status") != "PASS":
             return {"ok": False, "stage": "preflight", "dossier": dossier, "resolved_config": resolved_meta}
@@ -434,10 +454,27 @@ class OsirisPipeline:
                                 rec_ok = False
                             if not first_ok and rec_ok:
                                 detail = f"recovered_after_{loop_out.turns}_turns: {detail} (turn1={first_detail})"
+                        eff_ctx = ((dossier.get("target") or {}).get("eval_context") or {})
+                        eff_pol = str(eff_ctx.get("nudge_policy") or "none")
+                        eff_max = int(eff_ctx.get("nudge_retries_max") or 0)
                         meta = {
                             "schema_enforcement_mode": schema_mode,
                             "tool_loop_turns": loop_out.turns,
                             "interventions": loop_out.interventions,
+                            "nudge_policy": eff_pol,
+                            "nudge_attempts": 0,
+                            "nudge_ms": 0.0,
+                            "nudge_prompt_tokens": 0,
+                            "nudge_completion_tokens": 0,
+                            "nudge_skip_reason": "handled_by_tool_loop" if eff_max > 0 else None,
+                            "turns_to_pass": (1 if first_ok else (loop_out.turns if rec_ok else None)),
+                            "ttc_ms": round(float(loop_out.total_ms or 0.0), 2),
+                            "final_finish_reason": loop_out.finish_reason,
+                            "outcome": (
+                                "failed_error"
+                                if loop_out.error
+                                else ("pass_at_1" if first_ok else ("pass_tool_loop" if rec_ok else "failed"))
+                            ),
                         }
                         probe_results.append(
                             {
@@ -464,17 +501,126 @@ class OsirisPipeline:
                         )
                         continue
                     res = rt.execute_request(payload)
+                    first_error = res.error
                     if res.error:
-                        ok, detail = False, f"runtime_error:{res.error}"
+                        first_ok, first_detail = False, f"runtime_error:{res.error}"
                     else:
-                        ok, detail = grade_probe(
+                        first_ok, first_detail = grade_probe(
                             grader=str(probe["grader"]),
                             rubric=dict(probe["rubric"]),
                             content=res.content,
                             tool_calls=res.tool_calls,
                         )
+                    rec_ok = first_ok
+                    detail = first_detail
+                    turn1_ms = float(res.total_ms or 0.0)
+                    turn1_prompt_tokens = int(res.prompt_tokens or 0)
+                    turn1_completion_tokens = int(res.completion_tokens or 0)
+                    turn1_finish_reason = res.finish_reason
+                    final_finish_reason = res.finish_reason
+                    total_ms_cum = turn1_ms
+                    prompt_tokens_cum = turn1_prompt_tokens
+                    completion_tokens_cum = turn1_completion_tokens
+                    cost_usd_cum = getattr(res, "cost_usd", None)
+                    api_ms_cum = getattr(res, "api_duration_ms", None)
+                    nudge_ms_cum = 0.0
+                    nudge_prompt_tokens_cum = 0
+                    nudge_completion_tokens_cum = 0
+                    nudge_cost_usd_cum: float | None = None
+                    nudge_skip_reason: str | None = None
+                    turns_to_pass: int | None = 1 if first_ok else None
+                    nudge_attempts = 0
                     meta = dict(getattr(res, "metadata", {}) or {})
                     meta.setdefault("schema_enforcement_mode", schema_mode)
+                    eff_ctx = ((dossier.get("target") or {}).get("eval_context") or {})
+                    eff_nudge_policy = str(eff_ctx.get("nudge_policy") or "none")
+                    nudge_max = max(0, int(eff_ctx.get("nudge_retries_max") or 0))
+                    meta["nudge_policy"] = eff_nudge_policy
+                    if first_ok:
+                        outcome = "pass_at_1"
+                    elif first_error:
+                        outcome = "failed_error"
+                        if nudge_max > 0:
+                            nudge_skip_reason = "runtime_error"
+                    elif nudge_max <= 0 or eff_nudge_policy == "none":
+                        outcome = "failed"
+                    elif eff_nudge_policy == "auto_on_recoverable" and turn1_finish_reason == "length":
+                        outcome = "skipped_unrecoverable"
+                        nudge_skip_reason = "length_truncation"
+                    else:
+                        outcome = "nudge_exhausted"
+                        retry_messages = [dict(m) for m in (payload.get("messages") or [])]
+                        last_content = res.content or ""
+                        last_detail = first_detail
+                        for retry_idx in range(1, nudge_max + 1):
+                            nudge_attempts = retry_idx
+                            retry_messages.append({"role": "assistant", "content": last_content})
+                            retry_messages.append(
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        f"Your previous answer did not pass validation ({last_detail}). "
+                                        "Please provide a corrected response that satisfies the task requirements."
+                                    ),
+                                }
+                            )
+                            retry_payload = {**payload, "messages": retry_messages}
+                            r_res = rt.execute_request(retry_payload)
+                            r_ms = float(r_res.total_ms or 0.0)
+                            r_pt = int(r_res.prompt_tokens or 0)
+                            r_ct = int(r_res.completion_tokens or 0)
+                            nudge_ms_cum += r_ms
+                            nudge_prompt_tokens_cum += r_pt
+                            nudge_completion_tokens_cum += r_ct
+                            total_ms_cum += r_ms
+                            prompt_tokens_cum += r_pt
+                            completion_tokens_cum += r_ct
+                            final_finish_reason = r_res.finish_reason
+                            if isinstance(getattr(r_res, "cost_usd", None), (int, float)):
+                                r_cost = float(r_res.cost_usd)
+                                nudge_cost_usd_cum = (nudge_cost_usd_cum or 0.0) + r_cost
+                                cost_usd_cum = (cost_usd_cum or 0.0) + r_cost
+                            if isinstance(getattr(r_res, "api_duration_ms", None), (int, float)):
+                                api_ms_cum = (api_ms_cum or 0.0) + float(r_res.api_duration_ms)
+                            if r_res.error:
+                                last_detail = f"runtime_error:{r_res.error}"
+                                detail = f"nudge_failed_after_{retry_idx}: {last_detail} (turn1={first_detail})"
+                                nudge_skip_reason = "runtime_error"
+                                outcome = "failed_error"
+                                break
+                            r_ok, r_detail = grade_probe(
+                                grader=str(probe["grader"]),
+                                rubric=dict(probe["rubric"]),
+                                content=r_res.content,
+                                tool_calls=r_res.tool_calls,
+                            )
+                            last_content = r_res.content or ""
+                            last_detail = r_detail
+                            if r_ok:
+                                rec_ok = True
+                                turns_to_pass = retry_idx + 1
+                                outcome = f"pass_nudge_{retry_idx}"
+                                detail = f"recovered_after_{retry_idx}_nudges: {r_detail} (turn1={first_detail})"
+                                break
+                            detail = f"nudge_exhausted_{retry_idx}: {r_detail} (turn1={first_detail})"
+                            if eff_nudge_policy == "auto_on_recoverable" and r_res.finish_reason == "length":
+                                nudge_skip_reason = "length_truncation"
+                                outcome = "skipped_unrecoverable"
+                                break
+                    meta["turn1_ms"] = round(turn1_ms, 2)
+                    meta["turn1_prompt_tokens"] = turn1_prompt_tokens
+                    meta["turn1_completion_tokens"] = turn1_completion_tokens
+                    meta["turn1_finish_reason"] = turn1_finish_reason
+                    meta["final_finish_reason"] = final_finish_reason
+                    meta["nudge_attempts"] = nudge_attempts
+                    meta["nudge_ms"] = round(nudge_ms_cum, 2)
+                    meta["nudge_prompt_tokens"] = nudge_prompt_tokens_cum
+                    meta["nudge_completion_tokens"] = nudge_completion_tokens_cum
+                    meta["nudge_cost_usd"] = round(nudge_cost_usd_cum, 6) if nudge_cost_usd_cum is not None else None
+                    meta["nudge_skip_reason"] = nudge_skip_reason
+                    meta["outcome"] = outcome
+                    meta["turns_to_pass"] = turns_to_pass
+                    meta["ttc_ms"] = round(total_ms_cum, 2)
                     probe_results.append(
                         {
                             "phase": "warm",
@@ -482,20 +628,20 @@ class OsirisPipeline:
                             "probe_id": probe["probe_id"],
                             "rubric_sha256": probe["rubric_sha256"],
                             "repeat_index": rep_idx,
-                            "first_pass_ok": ok,
-                            "recovered_ok": ok,
+                            "first_pass_ok": first_ok,
+                            "recovered_ok": rec_ok,
                             "detail": detail,
                             "finish_reason": res.finish_reason,
-                            "prompt_tokens": res.prompt_tokens,
-                            "completion_tokens": res.completion_tokens,
+                            "prompt_tokens": prompt_tokens_cum,
+                            "completion_tokens": completion_tokens_cum,
                             "ttft_ms": res.ttft_ms,
-                            "total_ms": res.total_ms,
+                            "total_ms": round(total_ms_cum, 2),
                             "prefill_tps": res.prefill_tps,
                             "decode_tps": res.decode_tps,
-                            "cost_usd": getattr(res, "cost_usd", None),
-                            "api_duration_ms": getattr(res, "api_duration_ms", None),
+                            "cost_usd": cost_usd_cum,
+                            "api_duration_ms": api_ms_cum,
                             "metadata": meta,
-                            "error": res.error,
+                            "error": first_error,
                         }
                     )
 
@@ -545,11 +691,35 @@ class OsirisPipeline:
                 tool_protocol=tool_protocol,
                 harness_id=harness_id,
                 layer_preset=layer_preset,
+                nudge_policy=nudge_policy,
+                nudge_retries=nudge_retries,
                 runtime_obs_override=runtime_obs,
             )
             if refreshed_dossier.get("status") == "PASS":
                 dossier = refreshed_dossier
                 resolved_meta = refreshed_meta
+
+        measured_hv = next(
+            (
+                str((r.get("metadata") or {}).get("harness_version") or "").strip()
+                for r in probe_results
+                if not r.get("is_warmup") and (r.get("metadata") or {}).get("harness_version")
+            ),
+            None,
+        )
+        measured_hsha = next(
+            (
+                str((r.get("metadata") or {}).get("harness_config_sha256") or "").strip()
+                for r in probe_results
+                if not r.get("is_warmup") and (r.get("metadata") or {}).get("harness_config_sha256")
+            ),
+            None,
+        )
+        measured_eval_ctx = dict(dossier.get("target", {}).get("eval_context") or {})
+        if measured_hv:
+            measured_eval_ctx["harness_version"] = measured_hv
+        if measured_hsha:
+            measured_eval_ctx["harness_config_sha256"] = measured_hsha
 
         verdict = verify_postflight(
             dossier=dossier,
@@ -572,6 +742,7 @@ class OsirisPipeline:
             probe_results=probe_results,
             postflight_verdict=verdict,
             runtime_obs=runtime_obs,
+            eval_context_override=measured_eval_ctx,
         )
         self.index_store.index_run_dir(run_dir)
 
@@ -582,7 +753,7 @@ class OsirisPipeline:
             "remediation": remediation,
             "receipt_paths": receipt_paths,
             "resolved_config": resolved_meta,
-            "eval_context": dossier.get("target", {}).get("eval_context") or {},
+            "eval_context": measured_eval_ctx,
         }
 
     def ablate(
@@ -646,6 +817,8 @@ class OsirisPipeline:
                 tool_protocol=cond.get("tool_protocol"),
                 harness_id=cond.get("harness_id"),
                 layer_preset=cond.get("layer_preset"),
+                nudge_policy=cond.get("nudge_policy"),
+                nudge_retries=int(cond["nudge_retries"]) if cond.get("nudge_retries") is not None else None,
                 run_id=rid,
             )
             run_summaries.append(

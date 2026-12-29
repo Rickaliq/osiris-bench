@@ -45,6 +45,9 @@ QUANT_BITS_ESTIMATE: dict[str, float] = {
     "q2_k": 3.0,
 }
 
+_DECIMAL_PARAM_RE = re.compile(r"(?:^|[-_.\s])(\d+)\.(\d+)\s*[bB](?:$|[-_.\s])")
+_MULTIDIGIT_PARAM_RE = re.compile(r"(?:^|[-_.\s])(\d{2,})\s*[bB](?:$|[-_.\s])")
+_HYPHEN_PARAM_RE = re.compile(r"(?:^|[-_.\s])(\d+)-(\d)\s*[bB](?:$|[-_.\s])")
 _PARAM_RE = re.compile(r"(?:^|[-_.\s])(\d+(?:\.\d+)?)\s*[bB](?:$|[-_.\s])")
 _QUANT_RE = re.compile(
     r"(?:^|[-_.\s])((?:ud[-_])?(?:iq[1-4][-_](?:xxs|xs|s|m|nl)|q[2-8][-_](?:k(?:[-_](?:xxs|xs|s|m|l|xl))?|0|1)|fp16|bf16))(?:$|[-_.\s])",
@@ -68,7 +71,17 @@ def _norm_alias(text: str) -> str:
 def parse_params_b(model_id: str, explicit_params_b: float | None = None) -> float | None:
     if isinstance(explicit_params_b, (int, float)) and explicit_params_b > 0:
         return float(explicit_params_b)
-    m = _PARAM_RE.search(model_id or "")
+    text = model_id or ""
+    m_dec = _DECIMAL_PARAM_RE.search(text)
+    if m_dec:
+        return float(f"{m_dec.group(1)}.{m_dec.group(2)}")
+    m_multi = _MULTIDIGIT_PARAM_RE.search(text)
+    if m_multi:
+        return float(m_multi.group(1))
+    m_hyph = _HYPHEN_PARAM_RE.search(text)
+    if m_hyph:
+        return float(f"{m_hyph.group(1)}.{m_hyph.group(2)}")
+    m = _PARAM_RE.search(text)
     return float(m.group(1)) if m else None
 
 
