@@ -153,6 +153,13 @@ def write_receipt_bundle(
 
     dossier_path.write_text(json.dumps(dossier, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     campaign_path.write_text(json.dumps(campaign, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    from osiris_bench.gates.schema_check import validate_postflight_verdict
+
+    verdict_errors = validate_postflight_verdict(postflight_verdict)
+    if verdict_errors:
+        raise ValueError(
+            "Refusing to emit schema-invalid postflight_verdict.json: " + "; ".join(verdict_errors)
+        )
     verdict_path.write_text(json.dumps(postflight_verdict, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     return {

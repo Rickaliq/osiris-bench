@@ -277,9 +277,28 @@ def test_preflight_dossier_persists_sanitized_resolved_config_and_verifies(tmp_p
         probe_results=[],
         postflight_verdict={
             "schema_version": "osiris-postflight-verdict/v1",
+            "generated_at": "2026-12-29T17:00:00Z",
             "dossier_sha256": legacy_dossier["dossier_sha256"],
+            "target_key": legacy_dossier["target"]["target_key"],
+            "mode": "remote",
             "verdict": "OBSERVED_UNVERIFIED_RUNTIME",
             "promotion_eligible": False,
+            "repetitions": 0,
+            "low_repeat_power": True,
+            "checks": {
+                "telemetry_integrity": {"status": "VERIFIED"},
+                "applied_config_conformance": {"status": "APPLIED_UNVERIFIED"},
+                "first_pass_grading": {"status": "VERIFIED"},
+                "repetition_stability": {
+                    "status": "VERIFIED",
+                    "min_probe_repetitions": 0,
+                    "max_probe_repetitions": 0,
+                    "low_repeat_power": True,
+                },
+                "teardown_settle": {"status": "NOT_REPORTED"},
+                "layer_isolation": {"status": "VERIFIED"},
+            },
+            "reasons": [],
         },
         runtime_obs={
             "source": "http_probe",

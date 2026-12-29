@@ -214,10 +214,21 @@ def _check_repetition_stability(
                 f"advisory only (tps_basis={basis_label} includes startup/TTFT/turn overhead)"
             )
 
+    by_probe_all: dict[str, int] = {}
+    for r in warm:
+        pid = str(r.get("probe_id") or "probe")
+        by_probe_all[pid] = by_probe_all.get(pid, 0) + 1
+    min_probe_repetitions = min(by_probe_all.values()) if by_probe_all else 0
+    max_probe_repetitions = max(by_probe_all.values()) if by_probe_all else 0
+    low_repeat_power = bool(min_probe_repetitions < 3)
+
     return {
         "status": "FAILED" if errors else "VERIFIED",
         "warmups_excluded": len(warmups),
         "measured_tps_count": len(tps_vals),
+        "min_probe_repetitions": min_probe_repetitions,
+        "max_probe_repetitions": max_probe_repetitions,
+        "low_repeat_power": low_repeat_power,
         "avg_decode_tps": avg_tps,
         "tps_cv_pct": cv_pct,
         "cross_probe_tps_cv_pct": cross_probe_cv_pct,
@@ -334,6 +345,8 @@ def verify_postflight(
         "verdict": verdict,
         "promotion_eligible": promotion_eligible,
         "resolved_sla_eligible": resolved_sla_eligible,
+        "repetitions": int(c4.get("min_probe_repetitions") or 0),
+        "low_repeat_power": bool(c4.get("low_repeat_power", True)),
         "first_pass_accuracy": fpa,
         "recovered_accuracy": rca,
         "resolved_accuracy": c3.get("resolved_accuracy"),

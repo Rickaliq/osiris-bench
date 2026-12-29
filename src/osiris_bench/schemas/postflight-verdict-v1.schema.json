@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://osiris-bench.local/schemas/postflight-verdict-v1.schema.json",
+  "title": "Post-Flight Verdict Envelope (v1)",
+  "description": "Public, standalone post-flight conformance verdict emitted per benchmark receipt bundle.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "generated_at",
+    "dossier_sha256",
+    "target_key",
+    "mode",
+    "verdict",
+    "promotion_eligible",
+    "repetitions",
+    "low_repeat_power",
+    "checks",
+    "reasons"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "osiris-postflight-verdict/v1" },
+    "generated_at": { "type": "string", "minLength": 1 },
+    "dossier_sha256": { "type": "string" },
+    "target_key": { "type": "string" },
+    "mode": { "type": "string", "minLength": 1 },
+    "verdict": {
+      "type": "string",
+      "enum": ["VERIFIED", "FAILED", "OBSERVED_UNVERIFIED_RUNTIME", "APPLIED_UNVERIFIED"]
+    },
+    "promotion_eligible": { "type": "boolean" },
+    "resolved_sla_eligible": { "type": ["boolean", "null"] },
+    "repetitions": { "type": "integer", "minimum": 0 },
+    "low_repeat_power": { "type": "boolean" },
+    "first_pass_accuracy": { "type": ["number", "null"] },
+    "recovered_accuracy": { "type": ["number", "null"] },
+    "resolved_accuracy": { "type": ["number", "null"] },
+    "nudge_lift": { "type": ["number", "null"] },
+    "avg_turns_to_pass": { "type": ["number", "null"] },
+    "mean_nudges": { "type": ["number", "null"] },
+    "nudge_triggered_count": { "type": "integer", "minimum": 0 },
+    "nudge_recovered_count": { "type": "integer", "minimum": 0 },
+    "nudge_skipped_count": { "type": "integer", "minimum": 0 },
+    "nudge_tokens_total": { "type": "integer", "minimum": 0 },
+    "nudge_ms_total": { "type": "number", "minimum": 0 },
+    "nudge_cost_usd_total": { "type": ["number", "null"] },
+    "ttc_ms_mean": { "type": ["number", "null"] },
+    "ttc_ms_p50": { "type": ["number", "null"] },
+    "ttc_ms_p90": { "type": ["number", "null"] },
+    "tokens_per_solved_task": { "type": ["number", "null"] },
+    "nudge_policy": { "type": "string" },
+    "nudge_retries_max": { "type": "integer", "minimum": 0 },
+    "harness_lift": { "type": ["number", "null"] },
+    "checks": {
+      "type": "object",
+      "required": [
+        "telemetry_integrity",
+        "applied_config_conformance",
+        "first_pass_grading",
+        "repetition_stability",
+        "teardown_settle",
+        "layer_isolation"
+      ],
+      "properties": {
+        "telemetry_integrity": { "type": "object", "required": ["status"] },
+        "applied_config_conformance": { "type": "object", "required": ["status"] },
+        "first_pass_grading": { "type": "object", "required": ["status"] },
+        "repetition_stability": {
+          "type": "object",
+          "required": ["status", "min_probe_repetitions", "low_repeat_power"],
+          "properties": {
+            "status": { "type": "string" },
+            "min_probe_repetitions": { "type": "integer", "minimum": 0 },
+            "max_probe_repetitions": { "type": "integer", "minimum": 0 },
+            "low_repeat_power": { "type": "boolean" }
+          }
+        },
+        "teardown_settle": { "type": "object", "required": ["status"] },
+        "layer_isolation": { "type": "object", "required": ["status"] }
+      }
+    },
+    "reasons": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
