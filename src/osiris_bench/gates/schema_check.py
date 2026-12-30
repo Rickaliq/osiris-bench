@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 
 VERDICT_SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas" / "postflight-verdict-v1.schema.json"
 
