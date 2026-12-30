@@ -453,9 +453,15 @@ def evaluate_stack_tax_vs_lift(
     tok_per_solved_delta = _opt_delta("tokens_per_solved_task")
     no_regression = regressed_count == 0
     lifted = resolved_delta is not None and resolved_delta > 0
+    no_eff_regression = (
+        (ttc_p50_delta is None or ttc_p50_delta <= 0)
+        and (ttc_p90_delta is None or ttc_p90_delta <= 0)
+        and (tok_per_solved_delta is None or tok_per_solved_delta <= 0)
+    )
     cheaper_same_acc = (
         resolved_delta is not None
         and resolved_delta == 0
+        and no_eff_regression
         and (
             (ttc_p50_delta is not None and ttc_p50_delta < 0)
             or (tok_per_solved_delta is not None and tok_per_solved_delta < 0)
@@ -465,8 +471,7 @@ def evaluate_stack_tax_vs_lift(
     pareto_dominant = bool(
         no_regression
         and (resolved_delta is not None and resolved_delta >= 0)
-        and (ttc_p50_delta is None or ttc_p50_delta <= 0)
-        and (tok_per_solved_delta is None or tok_per_solved_delta <= 0)
+        and no_eff_regression
         and (
             lifted
             or (ttc_p50_delta is not None and ttc_p50_delta < 0)

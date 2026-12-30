@@ -121,6 +121,20 @@ def test_evaluate_stack_tax_vs_lift_rules() -> None:
     assert cheaper["pareto_dominant"] is True
     assert cheaper["reason"] == "efficiency_gain_same_accuracy"
 
+    # Regression: tiny p50 dip must NOT qualify when tokens/solved or p90 regressed.
+    noisy_nudge = evaluate_stack_tax_vs_lift(
+        baseline_run={"ttc_ms_p50": 1000.0, "ttc_ms_p90": 2000.0, "tokens_per_solved_task": 200.0},
+        candidate_run={"ttc_ms_p50": 951.82, "ttc_ms_p90": 5036.09, "tokens_per_solved_task": 594.44},
+        first_pass_delta=0.0,
+        resolved_delta=0.0,
+        fixed_count=0,
+        regressed_count=0,
+        reps_seen=3,
+    )
+    assert noisy_nudge["stack_promotion_eligible"] is False
+    assert noisy_nudge["pareto_dominant"] is False
+    assert noisy_nudge["reason"] == "no_lift_or_efficiency_gain"
+
 
 def test_compare_runs_stratifies_by_config_profile_id(tmp_path: Path) -> None:
     store = IndexStore(tmp_path / "osiris.sqlite3")
