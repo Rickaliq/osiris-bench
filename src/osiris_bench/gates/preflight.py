@@ -116,6 +116,41 @@ class PreflightRequest:
     config_profile_sha256: str | None = None
     nudge_policy: str | None = None
     nudge_retries: int = 0
+    runtime_contract: dict[str, Any] | None = None
+    model_limitations: dict[str, Any] | None = None
+    allow_setting_skew: bool = False
+    promotion_eligible: bool = False
+
+
+def _effective_slot_context(settings: dict[str, Any]) -> tuple[int | None, int | None]:
+    """Return ``(parallel, ctx_per_slot)`` derived from effective settings."""
+    raw_par = settings.get("parallel")
+    parallel: int | None = None
+    if isinstance(raw_par, int) and not isinstance(raw_par, bool) and raw_par > 0:
+        parallel = raw_par
+    raw_cps = settings.get("ctx_per_slot")
+    if isinstance(raw_cps, int) and not isinstance(raw_cps, bool) and raw_cps > 0:
+        return parallel, raw_cps
+    raw_ctx = settings.get("ctx_size")
+    if isinstance(raw_ctx, int) and not isinstance(raw_ctx, bool) and raw_ctx > 0:
+        par = parallel if parallel is not None else 1
+        return par, raw_ctx // par
+    return parallel, None
+
+
+def _resolve_model_limitation(
+    model_limitations: dict[str, Any] | None,
+    model_id: str,
+) -> dict[str, Any]:
+    if not isinstance(model_limitations, dict) or not model_limitations:
+        return {}
+    # Allow either flat limitation dict or per-model mapping.
+    nested = model_limitations.get(model_id)
+    if isinstance(nested, dict):
+        return nested
+    if any(k in model_limitations for k in ("max_ctx_per_slot", "max_output_tokens", "limitation_reason", "parallel")):
+        return model_limitations
+    return {}
 
 
 def _issue(axis: str, code: str, message: str, *, severity: str = "block") -> dict[str, Any]:
@@ -231,13 +266,16 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
             blockers.append(
                 _issue("parameters", "missing_required_axes", f"Strict mode missing parameter axes: {missing_axes}")
             )
+    eff_parallel, eff_ctx_per_slot = _effective_slot_context(req.settings)
     axes["parameters"] = {
         "status": "PASS" if not missing_axes else "BLOCK",
         "missing_axes": missing_axes,
         "settings_hash": compute_settings_hash(req.settings),
+        **({"parallel": eff_parallel} if eff_parallel is not None else {}),
+        **({"ctx_per_slot": eff_ctx_per_slot} if eff_ctx_per_slot is not None else {}),
     }
 
-    # Axis 3: Policy / setting sanity
+    # Axis 3: Policy / setting sanity + test-driven runtime_contract parity
     ctx_val = req.settings.get("ctx_size")
     role_spec = resolve_role_spec(req.role_id)
     min_ctx = int((role_spec.get("slas") or {}).get("min_ctx") or 0)
@@ -245,7 +283,153 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
         blockers.append(
             _issue("policy", "ctx_below_role_sla", f"ctx_size ({ctx_val}) < role '{req.role_id}' min_ctx ({min_ctx})")
         )
-    axes["policy"] = {"status": "PASS" if not any(b["axis"] == "policy" for b in blockers) else "BLOCK"}
+    contract = req.runtime_contract if isinstance(req.runtime_contract, dict) else {}
+    limitation = _resolve_model_limitation(req.model_limitations, req.model_id)
+    limitation_reason = str(limitation.get("limitation_reason") or "").strip()
+    limitation_skew: list[dict[str, Any]] = []
+    setting_skew: list[dict[str, Any]] = []
+    out_of_envelope = False
+    if contract or req.promotion_eligible:
+        req_warmups = int(contract.get("warmups") if contract.get("warmups") is not None else 1)
+        if int(req.warmups) < req_warmups:
+            msg = f"warmups ({req.warmups}) < required minimum ({req_warmups}) for parity/promotion-eligible run"
+            if req.allow_setting_skew:
+                warnings.append(_issue("policy", "insufficient_warmups", msg, severity="warn"))
+                setting_skew.append({"field": "warmups", "contract": req_warmups, "effective": int(req.warmups)})
+            else:
+                blockers.append(_issue("policy", "insufficient_warmups", msg))
+    if contract:
+        c_cps = contract.get("ctx_per_slot")
+        if isinstance(c_cps, int) and not isinstance(c_cps, bool) and c_cps > 0 and eff_ctx_per_slot is not None:
+            if eff_ctx_per_slot != c_cps:
+                max_lim_cps = limitation.get("max_ctx_per_slot")
+                if (
+                    isinstance(max_lim_cps, int)
+                    and not isinstance(max_lim_cps, bool)
+                    and max_lim_cps < c_cps
+                    and eff_ctx_per_slot <= max_lim_cps
+                    and limitation_reason
+                ):
+                    out_of_envelope = True
+                    entry = {
+                        "field": "ctx_per_slot",
+                        "contract": c_cps,
+                        "effective": eff_ctx_per_slot,
+                        "max_ctx_per_slot": max_lim_cps,
+                        "limitation_reason": limitation_reason,
+                    }
+                    limitation_skew.append(entry)
+                    warnings.append(
+                        _issue(
+                            "policy",
+                            "runtime_contract_limitation_skew",
+                            f"ctx_per_slot ({eff_ctx_per_slot}) != contract ({c_cps}); covered by declared limitation: {limitation_reason}",
+                            severity="warn",
+                        )
+                    )
+                elif req.allow_setting_skew:
+                    setting_skew.append({"field": "ctx_per_slot", "contract": c_cps, "effective": eff_ctx_per_slot})
+                    warnings.append(
+                        _issue(
+                            "policy",
+                            "runtime_contract_setting_skew",
+                            f"ctx_per_slot ({eff_ctx_per_slot}) != contract ({c_cps}); allowed via --allow-setting-skew",
+                            severity="warn",
+                        )
+                    )
+                else:
+                    blockers.append(
+                        _issue(
+                            "policy",
+                            "runtime_contract_ctx_per_slot_mismatch",
+                            f"Effective ctx_per_slot ({eff_ctx_per_slot}) != runtime_contract.ctx_per_slot ({c_cps})",
+                        )
+                    )
+        c_par = contract.get("parallel")
+        if isinstance(c_par, int) and not isinstance(c_par, bool) and c_par > 0 and eff_parallel is not None:
+            if eff_parallel != c_par:
+                lim_par = limitation.get("parallel")
+                if (
+                    isinstance(lim_par, int)
+                    and not isinstance(lim_par, bool)
+                    and eff_parallel == lim_par
+                    and limitation_reason
+                ):
+                    out_of_envelope = True
+                    limitation_skew.append(
+                        {
+                            "field": "parallel",
+                            "contract": c_par,
+                            "effective": eff_parallel,
+                            "limitation_reason": limitation_reason,
+                        }
+                    )
+                    warnings.append(
+                        _issue(
+                            "policy",
+                            "runtime_contract_limitation_skew",
+                            f"parallel ({eff_parallel}) != contract ({c_par}); covered by declared limitation: {limitation_reason}",
+                            severity="warn",
+                        )
+                    )
+                elif req.allow_setting_skew:
+                    setting_skew.append({"field": "parallel", "contract": c_par, "effective": eff_parallel})
+                    warnings.append(
+                        _issue(
+                            "policy",
+                            "runtime_contract_setting_skew",
+                            f"parallel ({eff_parallel}) != contract ({c_par}); allowed via --allow-setting-skew",
+                            severity="warn",
+                        )
+                    )
+                else:
+                    blockers.append(
+                        _issue(
+                            "policy",
+                            "runtime_contract_parallel_mismatch",
+                            f"Effective parallel ({eff_parallel}) != runtime_contract.parallel ({c_par})",
+                        )
+                    )
+        for float_key in ("temperature", "top_p"):
+            c_val = contract.get(float_key)
+            e_val = req.settings.get(float_key)
+            if (
+                isinstance(c_val, (int, float))
+                and not isinstance(c_val, bool)
+                and isinstance(e_val, (int, float))
+                and not isinstance(e_val, bool)
+                and abs(float(e_val) - float(c_val)) > 1e-6
+            ):
+                if req.allow_setting_skew:
+                    setting_skew.append({"field": float_key, "contract": float(c_val), "effective": float(e_val)})
+                    warnings.append(
+                        _issue(
+                            "policy",
+                            "runtime_contract_setting_skew",
+                            f"{float_key} ({e_val}) != contract ({c_val}); allowed via --allow-setting-skew",
+                            severity="warn",
+                        )
+                    )
+                else:
+                    blockers.append(
+                        _issue(
+                            "policy",
+                            "runtime_contract_param_mismatch",
+                            f"Effective {float_key} ({e_val}) != runtime_contract.{float_key} ({c_val})",
+                        )
+                    )
+    policy_axis: dict[str, Any] = {
+        "status": "PASS" if not any(b["axis"] == "policy" for b in blockers) else "BLOCK",
+    }
+    if contract:
+        policy_axis["runtime_contract"] = dict(contract)
+    if limitation_skew:
+        policy_axis["limitation_skew"] = limitation_skew
+    if setting_skew:
+        policy_axis["setting_skew"] = setting_skew
+    if out_of_envelope:
+        policy_axis["out_of_envelope"] = True
+    axes["policy"] = policy_axis
 
     # Axis 4: Hardware fit (skipped with advisory in remote mode; live managed --fit downgrades heuristic block)
     vram_fits = req.vram_fit.get("fits", True)
@@ -334,6 +518,9 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
         "axes": axes,
         "blockers": blockers,
         "warnings": warnings,
+        **({"limitation_skew": limitation_skew} if limitation_skew else {}),
+        **({"setting_skew": setting_skew} if setting_skew else {}),
+        **({"out_of_envelope": True} if out_of_envelope else {}),
     }
     resolved_summary = sanitize_resolved_config(req.resolved_config)
     if resolved_summary is not None:

@@ -252,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     p_abl.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     p_abl.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
     p_abl.add_argument("--run-prefix", default=None)
+    p_abl.add_argument("--allow-setting-skew", action="store_true", default=False, help="Downgrade runtime_contract mismatches to explicit warnings.")
     p_abl.add_argument("--output", type=Path, default=None)
 
     args = parser.parse_args(argv)
@@ -485,6 +486,9 @@ def main(argv: list[str] | None = None) -> int:
             enforce_schema=enforce_schema,
             conditions=conditions,
             run_prefix=args.run_prefix or (matrix_spec.get("matrix_id") or None),
+            runtime_contract=matrix_spec.get("runtime_contract"),
+            model_limitations=matrix_spec.get("model_limitations"),
+            allow_setting_skew=bool(args.allow_setting_skew),
         )
         if matrix_spec:
             abl["matrix_id"] = matrix_spec.get("matrix_id")

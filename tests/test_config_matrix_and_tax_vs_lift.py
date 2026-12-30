@@ -163,6 +163,216 @@ def test_evaluate_stack_tax_vs_lift_rules() -> None:
     assert token_win["pareto_dominant"] is True
     assert token_win["reason"] == "efficiency_gain_same_accuracy"
 
+    # Symmetric deadband: tier2_pre_turn_only -27.2 tok win with +35ms (~3%) jitter passes.
+    sym_win = evaluate_stack_tax_vs_lift(
+        baseline_run={"ttc_ms_p50": 1100.0, "ttc_ms_p90": 2200.0, "tokens_per_solved_task": 600.0},
+        candidate_run={"ttc_ms_p50": 1135.0, "ttc_ms_p90": 2250.0, "tokens_per_solved_task": 572.8},
+        first_pass_delta=0.0,
+        resolved_delta=0.0,
+        fixed_count=0,
+        regressed_count=0,
+        reps_seen=3,
+    )
+    assert sym_win["p50_deadband_ms"] == 55.0
+    assert sym_win["p90_deadband_ms"] == 110.0
+    assert sym_win["stack_promotion_eligible"] is True
+    assert sym_win["pareto_dominant"] is True
+    assert sym_win["reason"] == "efficiency_gain_same_accuracy"
+
+    # Symmetric deadband still blocks a genuine >5% p50 slowdown.
+    real_slowdown = evaluate_stack_tax_vs_lift(
+        baseline_run={"ttc_ms_p50": 1100.0, "ttc_ms_p90": 2200.0, "tokens_per_solved_task": 600.0},
+        candidate_run={"ttc_ms_p50": 1180.0, "ttc_ms_p90": 2200.0, "tokens_per_solved_task": 572.8},
+        first_pass_delta=0.0,
+        resolved_delta=0.0,
+        fixed_count=0,
+        regressed_count=0,
+        reps_seen=3,
+    )
+    assert real_slowdown["stack_promotion_eligible"] is False
+    assert real_slowdown["reason"] == "no_lift_or_efficiency_gain"
+
+
+def test_paired_ablation_excludes_infra_and_unrunnable_samples() -> None:
+    from osiris_bench.scoring.calibration import compute_paired_ablation
+
+    base_run = {
+        "run_id": "base",
+        "ttc_ms_p50": 1000.0,
+        "ttc_ms_p90": 2000.0,
+        "tokens_per_solved_task": 200.0,
+        "samples": [
+            {
+                "pack_id": "p",
+                "probe_id": "cold_one",
+                "repeat_index": 1,
+                "scorer_receipt": {"first_pass_ok": False, "outcome": "cold_load_timeout", "detail": "cold_load_timeout"},
+                "normalized_result": {"prompt_tokens": 100, "completion_tokens": 0, "total_ms": 60000.0},
+            },
+            {
+                "pack_id": "p",
+                "probe_id": "too_big",
+                "repeat_index": 1,
+                "scorer_receipt": {"first_pass_ok": False, "detail": "exceed_context_size_error"},
+                "normalized_result": {"prompt_tokens": 40000, "completion_tokens": 0, "total_ms": 50.0},
+            },
+            {
+                "pack_id": "p",
+                "probe_id": "real_probe",
+                "repeat_index": 1,
+                "scorer_receipt": {"first_pass_ok": True},
+                "normalized_result": {"prompt_tokens": 100, "completion_tokens": 50, "total_ms": 500.0},
+            },
+        ],
+    }
+    cand_run = {
+        "run_id": "cand",
+        "ttc_ms_p50": 1000.0,
+        "ttc_ms_p90": 2000.0,
+        "tokens_per_solved_task": 200.0,
+        "samples": [
+            {
+                "pack_id": "p",
+                "probe_id": "cold_one",
+                "repeat_index": 1,
+                "scorer_receipt": {"first_pass_ok": True},
+                "normalized_result": {"prompt_tokens": 100, "completion_tokens": 50, "total_ms": 500.0},
+            },
+            {
+                "pack_id": "p",
+                "probe_id": "too_big",
+                "repeat_index": 1,
+                "scorer_receipt": {"first_pass_ok": False, "detail": "wrong answer"},
+                "normalized_result": {"prompt_tokens": 40000, "completion_tokens": 50, "total_ms": 500.0},
+            },
+            {
+                "pack_id": "p",
+                "probe_id": "real_probe",
+                "repeat_index": 1,
+                "scorer_receipt": {"first_pass_ok": True},
+                "normalized_result": {"prompt_tokens": 100, "completion_tokens": 50, "total_ms": 500.0},
+            },
+        ],
+    }
+    res = compute_paired_ablation(base_run, cand_run)
+    assert res["shared_samples"] == 1
+    assert res["excluded_infra_count"] == 2
+    assert res["excluded_infra_keys"] == ["p/cold_one#r1", "p/too_big#r1"]
+    assert res["fixed"] == []
+    assert res["recovered_delta"] == 0.0
+    assert res["tax_vs_lift"]["resolved_delta"] == 0.0
+    assert res["stack_promotion_eligible"] is False
+    assert res["tax_vs_lift"]["excluded_infra_count"] == 2
+
+
+def test_runtime_contract_parity_preflight_blocks_and_skews() -> None:
+    from osiris_bench.gates.preflight import PreflightRequest, run_preflight
+
+    contract = {"ctx_per_slot": 32768, "parallel": 1, "temperature": 0.0, "warmups": 1}
+
+    # qwen4 effective 16k/slot (32768 / 2) vs 32k contract -> BLOCK
+    blocked = run_preflight(
+        PreflightRequest(
+            model_id="qwen4",
+            runtime_id="openai_compat",
+            role_id="coding_worker",
+            mode="remote",
+            settings={"ctx_size": 32768, "parallel": 2, "temperature": 0.0},
+            warmups=1,
+            runtime_contract=contract,
+        )
+    )
+    assert blocked["status"] == "BLOCK"
+    codes = {b["code"] for b in blocked["blockers"]}
+    assert "runtime_contract_ctx_per_slot_mismatch" in codes
+    assert "runtime_contract_parallel_mismatch" in codes
+    assert blocked["axes"]["parameters"]["ctx_per_slot"] == 16384
+
+    # Cold run with warmups=0 under runtime_contract -> BLOCK
+    no_warmup = run_preflight(
+        PreflightRequest(
+            model_id="qwen3-8",
+            runtime_id="openai_compat",
+            role_id="coding_worker",
+            mode="remote",
+            settings={"ctx_size": 32768, "parallel": 1, "temperature": 0.0},
+            warmups=0,
+            runtime_contract=contract,
+        )
+    )
+    assert no_warmup["status"] == "BLOCK"
+    assert any(b["code"] == "insufficient_warmups" for b in no_warmup["blockers"])
+
+    # Declared model limitation records limitation_skew and out_of_envelope instead of blocking
+    skewed = run_preflight(
+        PreflightRequest(
+            model_id="small-model",
+            runtime_id="openai_compat",
+            role_id="coding_worker",
+            mode="remote",
+            settings={"ctx_size": 16384, "parallel": 1, "temperature": 0.0},
+            warmups=1,
+            runtime_contract=contract,
+            model_limitations={
+                "small-model": {"max_ctx_per_slot": 16384, "limitation_reason": "8 GiB VRAM ceiling"}
+            },
+        )
+    )
+    assert skewed["status"] == "PASS"
+    assert skewed["out_of_envelope"] is True
+    assert skewed["limitation_skew"][0]["field"] == "ctx_per_slot"
+    assert skewed["limitation_skew"][0]["limitation_reason"] == "8 GiB VRAM ceiling"
+
+    # Matching contract passes cleanly
+    clean = run_preflight(
+        PreflightRequest(
+            model_id="qwen3-8",
+            runtime_id="openai_compat",
+            role_id="coding_worker",
+            mode="remote",
+            settings={"ctx_size": 32768, "parallel": 1, "temperature": 0.0},
+            warmups=1,
+            runtime_contract=contract,
+        )
+    )
+    assert clean["status"] == "PASS"
+    assert "limitation_skew" not in clean
+    assert "setting_skew" not in clean
+
+
+def test_validate_matrix_spec_accepts_runtime_contract_and_limitations() -> None:
+    spec = validate_matrix_spec(
+        {
+            "schema_version": "osiris-matrix/v1",
+            "matrix_id": "parity_v3",
+            "role_id": "coding_worker",
+            "runtime_contract": {
+                "ctx_per_slot": 32768,
+                "parallel": 1,
+                "temperature": 0.0,
+                "warmups": 1,
+                "max_turn_wall_s": 120.0,
+            },
+            "model_limitations": {"tiny": {"max_ctx_per_slot": 16384, "limitation_reason": "VRAM"}},
+            "conditions": [{"id": "base"}, {"id": "cand"}],
+        },
+        known_roles={"coding_worker"},
+    )
+    assert spec["runtime_contract"]["ctx_per_slot"] == 32768
+    assert spec["runtime_contract"]["max_turn_wall_s"] == 120.0
+    assert spec["warmups"] == 1
+    assert spec["model_limitations"]["tiny"]["max_ctx_per_slot"] == 16384
+    with pytest.raises(ValueError, match="runtime_contract.ctx_per_slot"):
+        validate_matrix_spec(
+            {
+                "matrix_id": "bad_contract",
+                "role_id": "coding_worker",
+                "runtime_contract": {"ctx_per_slot": 0},
+                "conditions": [{"id": "base"}, {"id": "cand"}],
+            },
+            known_roles={"coding_worker"},
+        )
+
 
 def test_compare_runs_stratifies_by_config_profile_id(tmp_path: Path) -> None:
     store = IndexStore(tmp_path / "osiris.sqlite3")

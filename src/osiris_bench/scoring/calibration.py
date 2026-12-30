@@ -305,6 +305,51 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+_INFRA_STOP_REASONS: frozenset[str] = frozenset(
+    {
+        "failed_infra",
+        "unrunnable_on_target",
+        "cold_load_timeout",
+        "backend_crash",
+        "exceed_context_size_error",
+        "upstream_connection_error",
+    }
+)
+_INFRA_DETAIL_MARKERS: tuple[str, ...] = (
+    "exceed_context_size_error",
+    "cold_load_timeout",
+    "unrunnable_on_target",
+    "failed_infra",
+    "connection refused",
+    "connection reset",
+    "http 502",
+    "http 503",
+)
+
+
+def _is_infra_or_unrunnable(sample: dict[str, Any]) -> bool:
+    """Return True when a sample failed due to infrastructure or target limits (not model capability)."""
+    sr = sample.get("scorer_receipt") or {}
+    nr = sample.get("normalized_result") or {}
+    for val in (
+        sr.get("outcome"),
+        sr.get("status"),
+        nr.get("stop_reason"),
+        sample.get("stop_reason"),
+        sample.get("error_kind"),
+    ):
+        if isinstance(val, str) and val.strip().lower() in _INFRA_STOP_REASONS:
+            return True
+    if sr.get("first_pass_ok") is True or sr.get("recovered_ok") is True:
+        return False
+    for text_val in (sr.get("detail"), nr.get("error"), sample.get("error")):
+        if isinstance(text_val, str):
+            low = text_val.lower()
+            if any(marker in low for marker in _INFRA_DETAIL_MARKERS):
+                return True
+    return False
+
+
 def compute_paired_ablation(
     baseline_run: dict[str, Any],
     candidate_run: dict[str, Any],
@@ -312,6 +357,8 @@ def compute_paired_ablation(
     """Compute paired per-probe deltas between a baseline run and a layered candidate run.
 
     Quantifies harness/tool lift vs. tax directly on matched (pack_id, probe_id, repeat_index) keys.
+    Samples marked ``failed_infra`` / ``unrunnable_on_target`` on either side are excluded from
+    paired denominators and reported explicitly in ``excluded_infra_count``.
     """
     def _index_samples(run: dict[str, Any]) -> dict[tuple[str, str, int], dict[str, Any]]:
         out: dict[tuple[str, str, int], dict[str, Any]] = {}
@@ -330,6 +377,7 @@ def compute_paired_ablation(
     regressed: list[str] = []
     both_pass: list[str] = []
     both_fail: list[str] = []
+    excluded_infra: list[str] = []
     base_first = 0
     cand_first = 0
     base_rec = 0
@@ -343,13 +391,24 @@ def compute_paired_ablation(
     for key in shared_keys:
         b = base_map[key]
         c = cand_map[key]
+        label = f"{key[0]}/{key[1]}#r{key[2]}" if key[0] else f"{key[1]}#r{key[2]}"
+        if _is_infra_or_unrunnable(b) or _is_infra_or_unrunnable(c):
+            excluded_infra.append(label)
+            per_probe.append(
+                {
+                    "key": label,
+                    "flip": "excluded_infra",
+                    "baseline_infra_error": _is_infra_or_unrunnable(b),
+                    "candidate_infra_error": _is_infra_or_unrunnable(c),
+                }
+            )
+            continue
         bsr = b.get("scorer_receipt") or {}
         csr = c.get("scorer_receipt") or {}
         b_ok = bool(bsr.get("first_pass_ok"))
         c_ok = bool(csr.get("first_pass_ok"))
         b_rec_ok = bool(bsr.get("recovered_ok") is True or b_ok)
         c_rec_ok = bool(csr.get("recovered_ok") is True or c_ok)
-        label = f"{key[0]}/{key[1]}#r{key[2]}" if key[0] else f"{key[1]}#r{key[2]}"
         if not b_rec_ok and c_rec_ok:
             flip = "fixed"
             fixed.append(label)
@@ -389,8 +448,9 @@ def compute_paired_ablation(
             }
         )
 
-    n = len(shared_keys)
-    reps_seen = len({k[2] for k in shared_keys}) if shared_keys else 0
+    evaluated_keys = [k for k in shared_keys if (f"{k[0]}/{k[1]}#r{k[2]}" if k[0] else f"{k[1]}#r{k[2]}") not in excluded_infra]
+    n = len(evaluated_keys)
+    reps_seen = len({k[2] for k in evaluated_keys}) if evaluated_keys else 0
     first_pass_delta = round((cand_first - base_first) / n, 4) if n else None
     recovered_delta = round((cand_rec - base_rec) / n, 4) if n else None
     tax_vs_lift = evaluate_stack_tax_vs_lift(
@@ -401,6 +461,7 @@ def compute_paired_ablation(
         fixed_count=len(fixed),
         regressed_count=len(regressed),
         reps_seen=reps_seen,
+        excluded_infra_count=len(excluded_infra),
     )
     return {
         "baseline_run_id": baseline_run.get("run_id"),
@@ -412,6 +473,8 @@ def compute_paired_ablation(
         "baseline_config_profile_id": baseline_run.get("config_profile_id"),
         "candidate_config_profile_id": candidate_run.get("config_profile_id"),
         "shared_samples": n,
+        "excluded_infra_count": len(excluded_infra),
+        "excluded_infra_keys": excluded_infra,
         "fixed": fixed,
         "regressed": regressed,
         "both_pass_count": len(both_pass),
@@ -441,6 +504,7 @@ def evaluate_stack_tax_vs_lift(
     min_p50_gain_ms: float = 50.0,
     min_p50_gain_pct: float = 0.05,
     min_tokens_gain: float = 10.0,
+    excluded_infra_count: int = 0,
 ) -> dict[str, Any]:
     """Evaluate a role config stack against its baseline anchor without touching bare-model promotion_eligible."""
 
@@ -451,28 +515,30 @@ def evaluate_stack_tax_vs_lift(
             return round(float(c) - float(b), 2)
         return None
 
+    def _deadband(base_val: Any) -> float:
+        pct_threshold = (
+            float(base_val) * float(min_p50_gain_pct)
+            if isinstance(base_val, (int, float)) and not isinstance(base_val, bool) and base_val > 0
+            else 0.0
+        )
+        return round(max(float(min_p50_gain_ms), pct_threshold), 2)
+
     ttc_p50_delta = _opt_delta("ttc_ms_p50")
     ttc_p90_delta = _opt_delta("ttc_ms_p90")
     tok_per_solved_delta = _opt_delta("tokens_per_solved_task")
     mean_tokens_all_delta = _opt_delta("mean_tokens_all_tasks")
-    base_p50 = baseline_run.get("ttc_ms_p50")
-    meaningful_p50_gain = False
-    if ttc_p50_delta is not None and ttc_p50_delta < 0:
-        gain_ms = -ttc_p50_delta
-        pct_threshold = (
-            float(base_p50) * float(min_p50_gain_pct)
-            if isinstance(base_p50, (int, float)) and not isinstance(base_p50, bool) and base_p50 > 0
-            else 0.0
-        )
-        meaningful_p50_gain = gain_ms >= max(float(min_p50_gain_ms), pct_threshold)
+    p50_band = _deadband(baseline_run.get("ttc_ms_p50"))
+    p90_band = _deadband(baseline_run.get("ttc_ms_p90"))
+    meaningful_p50_gain = ttc_p50_delta is not None and (-ttc_p50_delta) >= p50_band
     meaningful_tok_gain = tok_per_solved_delta is not None and (-tok_per_solved_delta) >= float(min_tokens_gain)
     meaningful_eff_gain = meaningful_p50_gain or meaningful_tok_gain
 
     no_regression = regressed_count == 0
     lifted = resolved_delta is not None and resolved_delta > 0
+    # Symmetric noise deadbands prevent ±jitter from vetoing real token/accuracy wins.
     no_eff_regression = (
-        (ttc_p50_delta is None or ttc_p50_delta <= 0)
-        and (ttc_p90_delta is None or ttc_p90_delta <= 0)
+        (ttc_p50_delta is None or ttc_p50_delta <= p50_band)
+        and (ttc_p90_delta is None or ttc_p90_delta <= p90_band)
         and (tok_per_solved_delta is None or tok_per_solved_delta <= 0)
     )
     cheaper_same_acc = (
@@ -504,11 +570,14 @@ def evaluate_stack_tax_vs_lift(
         "tool_loop_lift": candidate_run.get("tool_loop_lift"),
         "ttc_ms_p50_delta": ttc_p50_delta,
         "ttc_ms_p90_delta": ttc_p90_delta,
+        "p50_deadband_ms": p50_band,
+        "p90_deadband_ms": p90_band,
         "tokens_per_solved_delta": tok_per_solved_delta,
         "mean_tokens_all_tasks_delta": mean_tokens_all_delta,
         "nudge_tokens_per_recovered": candidate_run.get("nudge_tokens_per_recovered"),
         "fixed_count": int(fixed_count),
         "regressed_count": int(regressed_count),
+        "excluded_infra_count": int(excluded_infra_count),
         "pareto_dominant": pareto_dominant,
         "stack_promotion_eligible": stack_eligible,
         "reason": reason,

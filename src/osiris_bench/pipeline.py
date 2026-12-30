@@ -171,6 +171,10 @@ class OsirisPipeline:
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
         runtime_obs_override: dict[str, Any] | None = None,
+        runtime_contract: dict[str, Any] | None = None,
+        model_limitations: dict[str, Any] | None = None,
+        allow_setting_skew: bool = False,
+        promotion_eligible: bool = False,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         hw = hardware or detect_hardware()
         pre_obs: dict[str, Any] = dict(runtime_obs_override) if isinstance(runtime_obs_override, dict) else {}
@@ -267,6 +271,10 @@ class OsirisPipeline:
                 config_profile_sha256=config_profile_sha256,
                 nudge_policy=nudge_policy,
                 nudge_retries=0 if nudge_retries is None else int(nudge_retries),
+                runtime_contract=runtime_contract,
+                model_limitations=model_limitations,
+                allow_setting_skew=allow_setting_skew,
+                promotion_eligible=promotion_eligible,
             )
         )
         return dossier, resolved_full
@@ -297,6 +305,10 @@ class OsirisPipeline:
         config_profile_sha256: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
+        runtime_contract: dict[str, Any] | None = None,
+        model_limitations: dict[str, Any] | None = None,
+        allow_setting_skew: bool = False,
+        promotion_eligible: bool = False,
     ) -> dict[str, Any]:
         dossier, _ = self._preflight_with_resolved(
             model_id=model_id,
@@ -322,6 +334,10 @@ class OsirisPipeline:
             config_profile_sha256=config_profile_sha256,
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
+            runtime_contract=runtime_contract,
+            model_limitations=model_limitations,
+            allow_setting_skew=allow_setting_skew,
+            promotion_eligible=promotion_eligible,
         )
         return dossier
 
@@ -354,6 +370,10 @@ class OsirisPipeline:
         nudge_retries: int | None = None,
         run_id: str | None = None,
         output_dir: Path | None = None,
+        runtime_contract: dict[str, Any] | None = None,
+        model_limitations: dict[str, Any] | None = None,
+        allow_setting_skew: bool = False,
+        promotion_eligible: bool = False,
     ) -> dict[str, Any]:
         """Run full preflight -> execution -> grading -> postflight -> receipt -> index flow."""
         effective_opts = dict(adapter_options or {})
@@ -383,6 +403,10 @@ class OsirisPipeline:
             config_profile_sha256=config_profile_sha256,
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
+            runtime_contract=runtime_contract,
+            model_limitations=model_limitations,
+            allow_setting_skew=allow_setting_skew,
+            promotion_eligible=promotion_eligible,
         )
         if dossier.get("status") != "PASS":
             return {"ok": False, "stage": "preflight", "dossier": dossier, "resolved_config": resolved_meta}
@@ -817,6 +841,10 @@ class OsirisPipeline:
         adapter_factory: Any | None = None,
         enforce_schema: str = "off",
         run_prefix: str | None = None,
+        runtime_contract: dict[str, Any] | None = None,
+        model_limitations: dict[str, Any] | None = None,
+        allow_setting_skew: bool = False,
+        promotion_eligible: bool = False,
     ) -> dict[str, Any]:
         """Run the same (model, hardware, settings, pack_set) across ordered layer conditions.
 
@@ -880,6 +908,10 @@ class OsirisPipeline:
                 nudge_policy=cond.get("nudge_policy"),
                 nudge_retries=cond_nudge_retries,
                 run_id=rid,
+                runtime_contract=runtime_contract,
+                model_limitations=model_limitations,
+                allow_setting_skew=allow_setting_skew,
+                promotion_eligible=promotion_eligible,
             )
             run_summaries.append(
                 {

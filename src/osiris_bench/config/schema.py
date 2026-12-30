@@ -100,6 +100,50 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
         conditions.append(norm)
     packs = [str(p).strip() for p in (raw.get("packs") or []) if str(p).strip()]
     force_include = [str(x).strip() for x in (raw.get("force_include") or []) if str(x).strip()]
+    runtime_contract: dict[str, Any] | None = None
+    raw_contract = raw.get("runtime_contract")
+    if raw_contract is not None:
+        if not isinstance(raw_contract, dict):
+            raise ValueError("'runtime_contract' must be a mapping")
+        runtime_contract = {}
+        for int_key in ("ctx_per_slot", "parallel"):
+            if raw_contract.get(int_key) is not None:
+                iv = int(raw_contract[int_key])
+                if iv <= 0:
+                    raise ValueError(f"runtime_contract.{int_key} must be > 0, got {iv}")
+                runtime_contract[int_key] = iv
+        if raw_contract.get("warmups") is not None:
+            wv = int(raw_contract["warmups"])
+            if wv < 0:
+                raise ValueError(f"runtime_contract.warmups must be >= 0, got {wv}")
+            runtime_contract["warmups"] = wv
+        if raw_contract.get("temperature") is not None:
+            tv = float(raw_contract["temperature"])
+            if tv < 0:
+                raise ValueError(f"runtime_contract.temperature must be >= 0, got {tv}")
+            runtime_contract["temperature"] = tv
+        if raw_contract.get("top_p") is not None:
+            tp = float(raw_contract["top_p"])
+            if not (0.0 < tp <= 1.0):
+                raise ValueError(f"runtime_contract.top_p must be in (0, 1], got {tp}")
+            runtime_contract["top_p"] = tp
+        for pos_float_key in ("max_turn_wall_s", "stream_idle_timeout_s"):
+            if raw_contract.get(pos_float_key) is not None:
+                fv = float(raw_contract[pos_float_key])
+                if fv <= 0:
+                    raise ValueError(f"runtime_contract.{pos_float_key} must be > 0, got {fv}")
+                runtime_contract[pos_float_key] = fv
+        if raw_contract.get("thinking_policy") is not None:
+            runtime_contract["thinking_policy"] = str(raw_contract["thinking_policy"]).strip()
+    model_limitations: dict[str, Any] | None = None
+    raw_lims = raw.get("model_limitations")
+    if raw_lims is not None:
+        if not isinstance(raw_lims, dict):
+            raise ValueError("'model_limitations' must be a mapping")
+        model_limitations = dict(raw_lims)
+    eff_warmups = int(raw.get("warmups") if raw.get("warmups") is not None else 0)
+    if runtime_contract is not None and raw.get("warmups") is None and runtime_contract.get("warmups") is not None:
+        eff_warmups = int(runtime_contract["warmups"])
     return {
         "schema_version": SCHEMA_MATRIX,
         "matrix_id": matrix_id,
@@ -110,7 +154,7 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
         "base_url": str(raw.get("base_url") or "").strip() or None,
         "suite": str(raw.get("suite") or "").strip() or None,
         "packs": packs,
-        "warmups": int(raw.get("warmups") if raw.get("warmups") is not None else 0),
+        "warmups": eff_warmups,
         "repetitions": int(raw.get("repetitions") if raw.get("repetitions") is not None else 1),
         "enforce_schema": str(raw.get("enforce_schema") or "off").strip(),
         "base_overrides": base_overrides,
@@ -120,6 +164,8 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
             else None
         ),
         "force_include": force_include,
+        **({"runtime_contract": runtime_contract} if runtime_contract is not None else {}),
+        **({"model_limitations": model_limitations} if model_limitations is not None else {}),
         "conditions": conditions,
     }
 
