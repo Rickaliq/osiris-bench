@@ -501,6 +501,7 @@ def evaluate_stack_tax_vs_lift(
         "first_pass_delta": first_pass_delta,
         "resolved_delta": resolved_delta,
         "nudge_lift": candidate_run.get("nudge_lift"),
+        "tool_loop_lift": candidate_run.get("tool_loop_lift"),
         "ttc_ms_p50_delta": ttc_p50_delta,
         "ttc_ms_p90_delta": ttc_p90_delta,
         "tokens_per_solved_delta": tok_per_solved_delta,

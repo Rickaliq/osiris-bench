@@ -36,6 +36,8 @@
     "recovered_accuracy": { "type": ["number", "null"] },
     "resolved_accuracy": { "type": ["number", "null"] },
     "nudge_lift": { "type": ["number", "null"] },
+    "tool_loop_recovered_count": { "type": ["integer", "null"], "minimum": 0 },
+    "tool_loop_lift": { "type": ["number", "null"] },
     "avg_turns_to_pass": { "type": ["number", "null"] },
     "mean_nudges": { "type": ["number", "null"] },
     "nudge_triggered_count": { "type": "integer", "minimum": 0 },

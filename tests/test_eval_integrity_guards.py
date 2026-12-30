@@ -163,3 +163,110 @@ def test_pipeline_floors_max_tokens_and_rejects_truncated_retry(tmp_path: Path) 
     assert adapter.seen_payloads[1]["max_tokens"] == 1024
     assert res["verdict"]["resolved_accuracy"] == 0.0
     assert res["verdict"]["nudge_skipped_count"] == 1
+
+
+def test_tool_loop_recovery_does_not_inflate_nudge_lift() -> None:
+    role_spec = {"slas": {"first_pass_accuracy_min": 0.5}}
+    results = [
+        {
+            "phase": "warm",
+            "first_pass_ok": True,
+            "recovered_ok": True,
+            "finish_reason": "stop",
+            "prompt_tokens": 50,
+            "completion_tokens": 50,
+            "total_ms": 100.0,
+            "metadata": {"nudge_policy": "none", "nudge_attempts": 0, "outcome": "pass_at_1", "tool_loop_turns": 1},
+        },
+        {
+            "phase": "warm",
+            "first_pass_ok": False,
+            "recovered_ok": True,
+            "finish_reason": "stop",
+            "prompt_tokens": 100,
+            "completion_tokens": 100,
+            "total_ms": 300.0,
+            "metadata": {"nudge_policy": "none", "nudge_attempts": 0, "outcome": "pass_tool_loop", "tool_loop_turns": 2},
+        },
+    ]
+    c3, fpa, rca = _check_first_pass_grading(
+        role_spec, results, eval_ctx={"nudge_policy": "none", "nudge_retries_max": 0}
+    )
+    assert fpa == 0.5
+    assert rca == 1.0
+    assert c3["nudge_lift"] == 0.0
+    assert c3["tool_loop_recovered_count"] == 1
+    assert c3["tool_loop_lift"] == 0.5
+
+
+def test_index_store_roundtrips_mean_and_nudge_tokens_for_tax_vs_lift(tmp_path: Path) -> None:
+    import json
+
+    from osiris_bench.scoring.calibration import evaluate_stack_tax_vs_lift
+    from osiris_bench.store.index import IndexStore
+
+    store = IndexStore(tmp_path / "osiris.sqlite3")
+    base_dir = tmp_path / "r_base"
+    cand_dir = tmp_path / "r_cand"
+    for rdir, rid, mean_tok, tps, n_rec in (
+        (base_dir, "r_base", 500.0, 500.0, None),
+        (cand_dir, "r_cand", 650.0, 550.0, 1200.0),
+    ):
+        rdir.mkdir()
+        dossier = {
+            "schema_version": "osiris-dossier/v1",
+            "run_id": rid,
+            "recorded_at": "2026-12-30T00:00:00Z",
+            "dossier_sha256": "a" * 64,
+            "target": {
+                "model_id": "m1",
+                "runtime_id": "thoth_gateway",
+                "hardware_signature": "gpu0",
+                "role_id": "long_context",
+                "mode": "remote",
+                "settings": {},
+                "settings_hash": "h1",
+                "eval_context": {
+                    "eval_layer": "bare_model",
+                    "tool_surface": "none",
+                    "tool_protocol": "none",
+                    "nudge_policy": "none" if n_rec is None else "auto_on_recoverable",
+                    "nudge_retries_max": 0 if n_rec is None else 2,
+                },
+            },
+            "probes": {"pack_ids": ["p1"], "pack_set_hash": "ps1", "probe_count": 1},
+            "metrics": {},
+        }
+        verdict = {
+            "schema_version": "osiris-postflight-verdict/v1",
+            "verdict": "VERIFIED",
+            "promotion_eligible": n_rec is None,
+            "first_pass_accuracy": 0.5,
+            "recovered_accuracy": 0.5 if n_rec is None else 1.0,
+            "resolved_accuracy": 0.5 if n_rec is None else 1.0,
+            "nudge_lift": 0.0 if n_rec is None else 0.5,
+            "tool_loop_recovered_count": 0,
+            "tool_loop_lift": 0.0,
+            "tokens_per_solved_task": tps,
+            "mean_tokens_all_tasks": mean_tok,
+            "nudge_tokens_per_recovered": n_rec,
+            "checks": {"repetition_stability": {}},
+        }
+        (rdir / "preflight_dossier.json").write_text(json.dumps(dossier), encoding="utf-8")
+        (rdir / "postflight_verdict.json").write_text(json.dumps(verdict), encoding="utf-8")
+        (rdir / "campaign.json").write_text(json.dumps({"samples": []}), encoding="utf-8")
+        store.index_run_dir(rdir)
+
+    runs = {r["run_id"]: r for r in store.list_runs()}
+    tvl = evaluate_stack_tax_vs_lift(
+        baseline_run=runs["r_base"],
+        candidate_run=runs["r_cand"],
+        first_pass_delta=0.0,
+        resolved_delta=0.5,
+        fixed_count=1,
+        regressed_count=0,
+        reps_seen=3,
+    )
+    assert tvl["mean_tokens_all_tasks_delta"] == 150.0
+    assert tvl["nudge_tokens_per_recovered"] == 1200.0
+    assert tvl["tool_loop_lift"] == 0.0

@@ -63,6 +63,7 @@ def _check_first_pass_grading(
     nudge_triggered_count = 0
     nudge_recovered_count = 0
     nudge_skipped_count = 0
+    tool_loop_recovered_count = 0
     nudge_tokens_total = 0
     nudge_ms_total = 0.0
     nudge_cost_total = 0.0
@@ -77,6 +78,15 @@ def _check_first_pass_grading(
             nudge_triggered_count += 1
             if r.get("first_pass_ok") is False and r.get("recovered_ok") is True:
                 nudge_recovered_count += 1
+        elif (
+            r.get("first_pass_ok") is False
+            and r.get("recovered_ok") is True
+            and (
+                str(md.get("outcome") or "") == "pass_tool_loop"
+                or int(md.get("tool_loop_turns") or 0) > 1
+            )
+        ):
+            tool_loop_recovered_count += 1
         if md.get("nudge_skip_reason"):
             nudge_skipped_count += 1
         n_pt = md.get("nudge_prompt_tokens")
@@ -127,7 +137,8 @@ def _check_first_pass_grading(
         round(nudge_tokens_total / nudge_recovered_count, 2) if nudge_recovered_count > 0 else None
     )
     mean_nudges = round(nudge_attempts_sum / len(warm), 3)
-    nudge_lift = round(rca - fpa, 4)
+    nudge_lift = round(nudge_recovered_count / len(warm), 4)
+    tool_loop_lift = round(tool_loop_recovered_count / len(warm), 4)
 
     return (
         {
@@ -140,6 +151,8 @@ def _check_first_pass_grading(
             "recovered_accuracy": rca,
             "resolved_accuracy": rca,
             "nudge_lift": nudge_lift,
+            "tool_loop_recovered_count": tool_loop_recovered_count,
+            "tool_loop_lift": tool_loop_lift,
             "avg_turns_to_pass": avg_turns,
             "mean_nudges": mean_nudges,
             "nudge_triggered_count": nudge_triggered_count,
@@ -357,6 +370,8 @@ def verify_postflight(
         "recovered_accuracy": rca,
         "resolved_accuracy": c3.get("resolved_accuracy"),
         "nudge_lift": c3.get("nudge_lift"),
+        "tool_loop_recovered_count": c3.get("tool_loop_recovered_count", 0),
+        "tool_loop_lift": c3.get("tool_loop_lift"),
         "avg_turns_to_pass": c3.get("avg_turns_to_pass"),
         "mean_nudges": c3.get("mean_nudges"),
         "nudge_triggered_count": c3.get("nudge_triggered_count", 0),
