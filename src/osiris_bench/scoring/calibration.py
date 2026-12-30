@@ -438,6 +438,9 @@ def evaluate_stack_tax_vs_lift(
     fixed_count: int,
     regressed_count: int,
     reps_seen: int,
+    min_p50_gain_ms: float = 50.0,
+    min_p50_gain_pct: float = 0.05,
+    min_tokens_gain: float = 10.0,
 ) -> dict[str, Any]:
     """Evaluate a role config stack against its baseline anchor without touching bare-model promotion_eligible."""
 
@@ -451,6 +454,19 @@ def evaluate_stack_tax_vs_lift(
     ttc_p50_delta = _opt_delta("ttc_ms_p50")
     ttc_p90_delta = _opt_delta("ttc_ms_p90")
     tok_per_solved_delta = _opt_delta("tokens_per_solved_task")
+    base_p50 = baseline_run.get("ttc_ms_p50")
+    meaningful_p50_gain = False
+    if ttc_p50_delta is not None and ttc_p50_delta < 0:
+        gain_ms = -ttc_p50_delta
+        pct_threshold = (
+            float(base_p50) * float(min_p50_gain_pct)
+            if isinstance(base_p50, (int, float)) and not isinstance(base_p50, bool) and base_p50 > 0
+            else 0.0
+        )
+        meaningful_p50_gain = gain_ms >= max(float(min_p50_gain_ms), pct_threshold)
+    meaningful_tok_gain = tok_per_solved_delta is not None and (-tok_per_solved_delta) >= float(min_tokens_gain)
+    meaningful_eff_gain = meaningful_p50_gain or meaningful_tok_gain
+
     no_regression = regressed_count == 0
     lifted = resolved_delta is not None and resolved_delta > 0
     no_eff_regression = (
@@ -462,21 +478,14 @@ def evaluate_stack_tax_vs_lift(
         resolved_delta is not None
         and resolved_delta == 0
         and no_eff_regression
-        and (
-            (ttc_p50_delta is not None and ttc_p50_delta < 0)
-            or (tok_per_solved_delta is not None and tok_per_solved_delta < 0)
-        )
+        and meaningful_eff_gain
     )
     stack_eligible = bool(no_regression and (lifted or cheaper_same_acc))
     pareto_dominant = bool(
         no_regression
         and (resolved_delta is not None and resolved_delta >= 0)
         and no_eff_regression
-        and (
-            lifted
-            or (ttc_p50_delta is not None and ttc_p50_delta < 0)
-            or (tok_per_solved_delta is not None and tok_per_solved_delta < 0)
-        )
+        and (lifted or meaningful_eff_gain)
     )
     reason = (
         "regressed_vs_anchor"

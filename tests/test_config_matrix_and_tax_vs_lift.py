@@ -135,6 +135,34 @@ def test_evaluate_stack_tax_vs_lift_rules() -> None:
     assert noisy_nudge["pareto_dominant"] is False
     assert noisy_nudge["reason"] == "no_lift_or_efficiency_gain"
 
+    # Regression: tiny -24ms p50 jitter on an identical config must NOT clear deadband.
+    jitter_only = evaluate_stack_tax_vs_lift(
+        baseline_run={"ttc_ms_p50": 1125.65, "ttc_ms_p90": 2289.30, "tokens_per_solved_task": 619.27},
+        candidate_run={"ttc_ms_p50": 1101.64, "ttc_ms_p90": 2288.91, "tokens_per_solved_task": 619.27},
+        first_pass_delta=0.0,
+        resolved_delta=0.0,
+        fixed_count=0,
+        regressed_count=0,
+        reps_seen=3,
+    )
+    assert jitter_only["stack_promotion_eligible"] is False
+    assert jitter_only["pareto_dominant"] is False
+    assert jitter_only["reason"] == "no_lift_or_efficiency_gain"
+
+    # Real token efficiency gain clears the deadband even when p50 is flat.
+    token_win = evaluate_stack_tax_vs_lift(
+        baseline_run={"ttc_ms_p50": 1125.65, "ttc_ms_p90": 2289.30, "tokens_per_solved_task": 619.27},
+        candidate_run={"ttc_ms_p50": 1125.65, "ttc_ms_p90": 2289.30, "tokens_per_solved_task": 598.0},
+        first_pass_delta=0.0,
+        resolved_delta=0.0,
+        fixed_count=0,
+        regressed_count=0,
+        reps_seen=3,
+    )
+    assert token_win["stack_promotion_eligible"] is True
+    assert token_win["pareto_dominant"] is True
+    assert token_win["reason"] == "efficiency_gain_same_accuracy"
+
 
 def test_compare_runs_stratifies_by_config_profile_id(tmp_path: Path) -> None:
     store = IndexStore(tmp_path / "osiris.sqlite3")
