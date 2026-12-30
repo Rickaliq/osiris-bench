@@ -27,7 +27,6 @@
             "content": "Classify this task into {\"tier\":\"fast|heavy\",\"reason\":\"...\"}: Summarize a 200-word build log."
           }
         ],
-        "max_tokens": 128,
         "temperature": 0.0
       },
       "grader": "json_schema",
@@ -76,7 +75,6 @@
             "content": "Log: Worker crashed with ZeroDivisionError in metrics.py line 42 when total_seconds was 0. Fix by guarding total_seconds <= 0 before dividing."
           }
         ],
-        "max_tokens": 160,
         "temperature": 0.0
       },
       "grader": "json_schema",

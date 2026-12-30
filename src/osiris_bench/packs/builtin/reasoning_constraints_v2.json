@@ -42,7 +42,6 @@
             "content": "Tasks (id: duration, deps):\n- A: 3, deps=[]\n- B: 4, deps=[A]\n- C: 2, deps=[A]\n- D: 5, deps=[B]\n- E: 3, deps=[C]\n- F: 2, deps=[C]\n- G: 4, deps=[D, E]\n- H: 1, deps=[F, G]\nMinimize total makespan on 2 identical workers (non-preemptive). Return the optimal makespan, one valid optimal start-time schedule, and the dependency critical path."
           }
         ],
-        "max_tokens": 4096,
         "temperature": 0.0
       },
       "grader": "constraint_exec",
@@ -93,7 +92,6 @@
             "content": "Request: actor='alice', role='sre', action='write', resource='prod/billing', env='prod', ticket_valid=true, emergency_active=false.\nRules:\n- R1 (explicit_allow, priority=10): role='sre', action='write', resource_prefix='prod/'\n- R2 (explicit_deny, priority=2): actor='alice', resource_prefix='prod/billing', condition='not emergency_active'\n- R3 (active_emergency_override, priority=1): actor='alice', resource_prefix='prod/', condition='emergency_active'\n- R4 (explicit_allow, priority=99): role='sre', action='read', resource_prefix='prod/'\n- R5 (explicit_allow, priority=50): actor='alice', resource_prefix='staging/'\nReturn decision, winning_rule, and exact reason_code ('explicit_deny_match', 'emergency_override', 'allow_match', or 'default_deny')."
           }
         ],
-        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
@@ -125,7 +123,6 @@
             "content": "Initial state: balance=100, status='open', ledger=[], rejected_ops=0.\nOperations:\n1. DEPOSIT 40 id='d1'\n2. SAVEPOINT s1\n3. WITHDRAW 90 id='w1'\n4. SAVEPOINT s2\n5. WITHDRAW 60 id='w_bad'\n6. DEPOSIT 25 id='d2'\n7. ROLLBACK TO s1\n8. WITHDRAW 30 id='w2'\n9. FREEZE\n10. DEPOSIT 10 id='d_frozen' (rejected while status=='frozen')\n11. COMMIT\nReturn final JSON state."
           }
         ],
-        "max_tokens": 2048,
         "temperature": 0.0
       },
       "grader": "json_object_exact",

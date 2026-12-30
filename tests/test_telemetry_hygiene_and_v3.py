@@ -46,7 +46,7 @@ def test_default_runs_dir_respects_env_and_avoids_stray_cwd(monkeypatch: pytest.
 
 
 def test_openai_compat_expanded_thinking_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
-    adapter = OpenAICompatAdapter(base_url="http://127.0.0.1:18380/v1", model="local-qwen")
+    adapter = OpenAICompatAdapter(base_url="http://127.0.0.1:18380/v1", model="local-qwen", stream=False)
 
     # Case 1: reasoning_output_tokens at top-level usage
     monkeypatch.setattr(

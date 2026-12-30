@@ -25,7 +25,6 @@
             "content": "Write calc_tps(tokens, elapsed_s)."
           }
         ],
-        "max_tokens": 160,
         "temperature": 0.0
       },
       "grader": "pytest_exec",
@@ -52,7 +51,6 @@
             "content": "Write unit tests for safe_div(a, b)."
           }
         ],
-        "max_tokens": 200,
         "temperature": 0.0
       },
       "grader": "pytest_exec",

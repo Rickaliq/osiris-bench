@@ -72,7 +72,6 @@
             }
           }
         ],
-        "max_tokens": 128,
         "temperature": 0.0
       },
       "grader": "tool_call_assertion",

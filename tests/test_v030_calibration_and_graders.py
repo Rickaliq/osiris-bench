@@ -399,7 +399,7 @@ def test_calibration_thinking_tokens_missing_vs_zero_and_summaries() -> None:
 def test_openai_compat_captures_reasoning_tokens_metadata(monkeypatch) -> None:
     from osiris_bench.adapters.openai_compat import OpenAICompatAdapter
 
-    adapter = OpenAICompatAdapter(base_url="http://127.0.0.1:9999/v1", model="local-test")
+    adapter = OpenAICompatAdapter(base_url="http://127.0.0.1:9999/v1", model="local-test", stream=False)
 
     def fake_post(url, body, *, timeout_s=None):
         return (

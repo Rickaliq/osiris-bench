@@ -106,6 +106,7 @@ def test_openai_compat_http_round_trip() -> None:
             base_url=f"http://127.0.0.1:{port}/v1",
             model="demo-model",
             api_key="test-token",
+            stream=False,
         )
         health = adapter.probe_health()
         assert health["ok"] is True
@@ -135,6 +136,7 @@ def test_openai_compat_rewrites_max_tokens_for_hosted_reasoning_model(monkeypatc
         base_url="https://api.openai.com/v1",
         model="o3-mini",
         api_key="test-key",
+        stream=False,
     )
     sent_bodies: list[dict[str, Any]] = []
 

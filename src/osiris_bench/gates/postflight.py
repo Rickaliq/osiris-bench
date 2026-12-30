@@ -33,6 +33,59 @@ def _percentile(values: list[float], pct: float) -> float | None:
     return round(ordered[lo] + (ordered[hi] - ordered[lo]) * frac, 2)
 
 
+OUTCOME_CLASSES: tuple[str, ...] = (
+    "passed",
+    "failed_capability",
+    "failed_turn_timeout",
+    "failed_infra",
+    "truncated_by_budget",
+)
+
+
+def classify_probe_outcome(
+    *,
+    first_pass_ok: bool | None,
+    recovered_ok: bool | None,
+    finish_reason: str | None = None,
+    error: str | None = None,
+    detail: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> str:
+    """Map a single probe result into the canonical outcome taxonomy.
+
+    ``suspected_loop`` is strictly an advisory metadata flag and never alters
+    ``outcome_class`` on its own.
+    """
+    md = metadata if isinstance(metadata, dict) else {}
+    existing = str(md.get("outcome_class") or "").strip().lower()
+    if existing in OUTCOME_CLASSES:
+        return existing
+    if first_pass_ok is True or recovered_ok is True:
+        return "passed"
+    stop = str(md.get("stop_reason") or "").strip().lower()
+    err_low = str(error or "").strip().lower()
+    det_low = str(detail or "").strip().lower()
+    if (
+        stop in {"turn_timeout", "stream_stall"}
+        or err_low in {"turn_timeout", "stream_stall"}
+        or "turn_timeout" in err_low
+        or "stream_stall" in err_low
+    ):
+        return "failed_turn_timeout"
+    if (
+        md.get("infra_error") is True
+        or stop in {"cold_load_timeout", "http_error", "connection_error", "invalid_json", "prompt_exceeds_ctx"}
+        or det_low.startswith("invalid_rubric:")
+        or "cold_load_timeout" in err_low
+        or "exceed_context_size_error" in err_low
+        or bool(err_low)
+    ):
+        return "failed_infra"
+    if str(finish_reason or "").strip().lower() == "length":
+        return "truncated_by_budget"
+    return "failed_capability"
+
+
 def _check_first_pass_grading(
     role_spec: dict[str, Any],
     probe_results: list[dict[str, Any]],
@@ -43,14 +96,41 @@ def _check_first_pass_grading(
     if not warm:
         return {"status": "FAILED", "errors": ["No measured (non-warmup) probe results recorded"]}, None, None
     errors: list[str] = []
+    outcome_counts: dict[str, int] = {k: 0 for k in OUTCOME_CLASSES}
+    suspected_loop_count = 0
+    eligible: list[dict[str, Any]] = []
+    for r in warm:
+        md = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+        oc = classify_probe_outcome(
+            first_pass_ok=r.get("first_pass_ok"),
+            recovered_ok=r.get("recovered_ok"),
+            finish_reason=r.get("finish_reason"),
+            error=r.get("error"),
+            detail=r.get("detail"),
+            metadata=md,
+        )
+        outcome_counts[oc] = outcome_counts.get(oc, 0) + 1
+        if md.get("suspected_loop") is True:
+            suspected_loop_count += 1
+        if oc != "failed_infra":
+            eligible.append(r)
+
+    failed_infra_count = outcome_counts["failed_infra"]
+    failed_turn_timeout_count = outcome_counts["failed_turn_timeout"]
     truncated = sum(1 for r in warm if r.get("finish_reason") == "length")
-    first_ok = sum(1 for r in warm if r.get("first_pass_ok") is True)
-    rec_ok = sum(1 for r in warm if r.get("recovered_ok") is True or r.get("first_pass_ok") is True)
-    fpa = round(first_ok / len(warm), 4)
-    rca = round(rec_ok / len(warm), 4)
+    first_ok = sum(1 for r in eligible if r.get("first_pass_ok") is True)
+    rec_ok = sum(1 for r in eligible if r.get("recovered_ok") is True or r.get("first_pass_ok") is True)
+    fpa: float | None = round(first_ok / len(eligible), 4) if eligible else None
+    rca: float | None = round(rec_ok / len(eligible), 4) if eligible else None
     min_acc = float((role_spec.get("slas") or {}).get("first_pass_accuracy_min", 1.0))
-    if fpa < min_acc:
+    if not eligible:
+        errors.append(f"All {len(warm)} measured probe(s) failed due to infra/runtime error")
+    elif fpa is not None and fpa < min_acc:
         errors.append(f"first_pass_accuracy ({fpa:.4f}) < role SLA ({min_acc:.4f})")
+    if failed_infra_count > 0:
+        errors.append(
+            f"{failed_infra_count} measured probe(s) failed due to infra/runtime error (excluded from accuracy denominator)"
+        )
     if truncated > 0:
         errors.append(f"{truncated} measured probe(s) truncated at max_tokens (finish_reason='length')")
 
@@ -131,22 +211,28 @@ def _check_first_pass_grading(
     ttc_mean = round(sum(ttc_vals) / len(ttc_vals), 2) if ttc_vals else None
     ttc_p50 = _percentile(ttc_vals, 50.0)
     ttc_p90 = _percentile(ttc_vals, 90.0)
+    denom = len(eligible)
     tokens_per_solved = round(total_tokens / rec_ok, 2) if (rec_ok > 0 and saw_tokens) else None
     mean_tokens_all = round(total_tokens / len(warm), 2) if (warm and saw_tokens) else None
     nudge_tokens_per_recovered = (
         round(nudge_tokens_total / nudge_recovered_count, 2) if nudge_recovered_count > 0 else None
     )
-    mean_nudges = round(nudge_attempts_sum / len(warm), 3)
-    nudge_lift = round(nudge_recovered_count / len(warm), 4)
-    tool_loop_lift = round(tool_loop_recovered_count / len(warm), 4)
+    mean_nudges = round(nudge_attempts_sum / denom, 3) if denom else 0.0
+    nudge_lift = round(nudge_recovered_count / denom, 4) if denom else 0.0
+    tool_loop_lift = round(tool_loop_recovered_count / denom, 4) if denom else 0.0
 
     return (
         {
             "status": "FAILED" if errors else "VERIFIED",
             "measured_count": len(warm),
+            "eligible_count": denom,
             "first_pass_ok_count": first_ok,
             "resolved_ok_count": rec_ok,
             "truncated_count": truncated,
+            "outcome_counts": outcome_counts,
+            "failed_infra_count": failed_infra_count,
+            "failed_turn_timeout_count": failed_turn_timeout_count,
+            "suspected_loop_count": suspected_loop_count,
             "first_pass_accuracy": fpa,
             "recovered_accuracy": rca,
             "resolved_accuracy": rca,
@@ -388,6 +474,10 @@ def verify_postflight(
         "nudge_tokens_per_recovered": c3.get("nudge_tokens_per_recovered"),
         "nudge_policy": c3.get("nudge_policy", "none"),
         "nudge_retries_max": c3.get("nudge_retries_max", 0),
+        "outcome_counts": c3.get("outcome_counts") or {},
+        "failed_infra_count": int(c3.get("failed_infra_count") or 0),
+        "failed_turn_timeout_count": int(c3.get("failed_turn_timeout_count") or 0),
+        "suspected_loop_count": int(c3.get("suspected_loop_count") or 0),
         "harness_lift": harness_lift,
         "checks": {
             "telemetry_integrity": c1,

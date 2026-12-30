@@ -29,7 +29,6 @@
             "content": "Order tasks T0..T4 respecting edges (a -> b means a before b). Break ties lexicographically.\nEdges: T3 -> T1, T3 -> T2, T1 -> T4, T2 -> T4, T0 -> T4.\nReturn JSON: {\"order\": [\"...\"], \"parallel_roots\": [\"...\"]}"
           }
         ],
-        "max_tokens": 160,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
@@ -69,7 +68,6 @@
             "content": "Diff:\n- if denom == 0: return None\n+ # removed check\n  return num / denom"
           }
         ],
-        "max_tokens": 128,
         "temperature": 0.0
       },
       "grader": "json_schema",

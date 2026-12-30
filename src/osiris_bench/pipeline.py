@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import inspect
+import json
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
 from osiris_bench.config.resolver import EffectiveConfigResolver, extract_runtime_declared_settings
 from osiris_bench.config.schema import compute_config_profile_sha256
 from osiris_bench.constants import SCHEMA_ABLATION, safe_id, utc_stamp
-from osiris_bench.gates.postflight import verify_postflight
+from osiris_bench.gates.postflight import classify_probe_outcome, verify_postflight
 from osiris_bench.gates.preflight import PreflightRequest, detect_live_managed_fit, run_preflight
 from osiris_bench.gates.remediation import propose_remediation
 from osiris_bench.hardware.probe import detect_hardware
@@ -22,6 +25,131 @@ from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore, default_runs_
 from osiris_bench.tool_loop import run_tool_loop
 
 logger = logging.getLogger(__name__)
+
+
+def _estimate_prompt_tokens(payload: dict[str, Any]) -> int:
+    """Deterministic stdlib estimate of prompt tokens including message framing."""
+    msgs = payload.get("messages") or []
+    tools = payload.get("tools") or []
+    chars = len(json.dumps(msgs, ensure_ascii=False))
+    if tools:
+        chars += len(json.dumps(tools, ensure_ascii=False))
+    return int(math.ceil(chars / 3.5)) + (4 * len(msgs))
+
+
+def _resolve_slot_and_output_limits(
+    *,
+    settings: dict[str, Any],
+    runtime_obs: dict[str, Any],
+    model_limitations: dict[str, Any] | None,
+    model_id: str,
+) -> tuple[int | None, int | None]:
+    """Return ``(ctx_per_slot, model_max_output_tokens)`` from live obs, settings, and limitations."""
+    ctx_per_slot: int | None = None
+    for src in (runtime_obs, settings):
+        if not isinstance(src, dict):
+            continue
+        raw_cps = src.get("ctx_per_slot")
+        if isinstance(raw_cps, int) and not isinstance(raw_cps, bool) and raw_cps > 0:
+            ctx_per_slot = raw_cps
+            break
+        raw_ctx = src.get("ctx_size")
+        if isinstance(raw_ctx, int) and not isinstance(raw_ctx, bool) and raw_ctx > 0:
+            raw_par = src.get("parallel")
+            par = raw_par if isinstance(raw_par, int) and not isinstance(raw_par, bool) and raw_par > 0 else 1
+            ctx_per_slot = raw_ctx // par
+            break
+
+    max_out: int | None = None
+    lim: dict[str, Any] = {}
+    if isinstance(model_limitations, dict):
+        nested = model_limitations.get(model_id)
+        lim = nested if isinstance(nested, dict) else model_limitations
+    for src in (runtime_obs, lim, settings):
+        if not isinstance(src, dict):
+            continue
+        raw_mo = src.get("max_output_tokens")
+        if isinstance(raw_mo, int) and not isinstance(raw_mo, bool) and raw_mo > 0:
+            max_out = raw_mo
+            break
+    return ctx_per_slot, max_out
+
+
+def _apply_output_ceiling(
+    payload: dict[str, Any],
+    *,
+    probe: dict[str, Any],
+    eff_min_max_tokens: int,
+    ctx_per_slot: int | None,
+    model_max_output_tokens: int | None,
+) -> tuple[dict[str, Any], dict[str, Any], str | None]:
+    """Compute effective ``max_tokens`` dynamically unless probe is ``budget_constrained``."""
+    out = dict(payload)
+    budget_constrained = probe.get("budget_constrained") is True
+    est_prompt = _estimate_prompt_tokens(out)
+    orig_max_tokens = out.get("max_tokens")
+    max_tokens_floored = False
+    ceiling_error: str | None = None
+
+    if budget_constrained:
+        policy = "budget_constrained"
+    elif eff_min_max_tokens > 0:
+        if int(orig_max_tokens or 0) < eff_min_max_tokens:
+            out["max_tokens"] = eff_min_max_tokens
+            max_tokens_floored = True
+        policy = "override_floor"
+    else:
+        out.pop("max_tokens", None)
+        if ctx_per_slot is not None and ctx_per_slot > 0:
+            margin = 512 if ctx_per_slot >= 4096 else 256
+            if est_prompt >= ctx_per_slot:
+                ceiling_error = f"prompt_exceeds_ctx_per_slot:{est_prompt}>{ctx_per_slot}"
+                policy = "prompt_exceeds_ctx"
+            else:
+                avail = ctx_per_slot - est_prompt - margin
+                if avail < 64:
+                    avail = max(16, ctx_per_slot - est_prompt)
+                eff_cap = min(model_max_output_tokens, avail) if model_max_output_tokens is not None else avail
+                out["max_tokens"] = eff_cap
+                policy = "dynamic_ceiling"
+        elif model_max_output_tokens is not None:
+            out["max_tokens"] = model_max_output_tokens
+            policy = "model_max_output_tokens"
+        else:
+            policy = "unbounded_default"
+
+    meta = {
+        "effective_max_tokens": out.get("max_tokens"),
+        "max_tokens_floored": max_tokens_floored,
+        "max_tokens_policy": policy,
+        "budget_constrained": budget_constrained,
+        "est_prompt_tokens": est_prompt,
+        "ctx_per_slot": ctx_per_slot,
+    }
+    return out, meta, ceiling_error
+
+
+def _call_adapter_execute(
+    adapter: Any,
+    payload: dict[str, Any],
+    *,
+    turn_wall_timeout_s: float | None = None,
+    stream_idle_timeout_s: float | None = None,
+) -> Any:
+    """Invoke ``adapter.execute_request`` passing timeout kwargs only if accepted."""
+    fn = adapter.execute_request
+    extra: dict[str, Any] = {}
+    try:
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if turn_wall_timeout_s is not None and (has_varkw or "turn_wall_timeout_s" in params):
+            extra["turn_wall_timeout_s"] = float(turn_wall_timeout_s)
+        if stream_idle_timeout_s is not None and (has_varkw or "stream_idle_timeout_s" in params):
+            extra["stream_idle_timeout_s"] = float(stream_idle_timeout_s)
+    except (TypeError, ValueError):
+        pass
+    return fn(payload, **extra) if extra else fn(payload)
 
 
 def _infer_eval_context(
@@ -427,15 +555,35 @@ class OsirisPipeline:
         raw_mmt = (overrides or {}).get("min_max_tokens")
         if isinstance(raw_mmt, (int, float)) and not isinstance(raw_mmt, bool) and int(raw_mmt) > 0:
             eff_min_max_tokens = int(raw_mmt)
+        contract_eff = runtime_contract if isinstance(runtime_contract, dict) else {}
+        eff_turn_wall_s = contract_eff.get("max_turn_wall_s")
+        eff_stream_idle_s = contract_eff.get("stream_idle_timeout_s")
+        ctx_per_slot, model_max_output_tokens = _resolve_slot_and_output_limits(
+            settings=(dossier.get("target") or {}).get("settings") or {},
+            runtime_obs=runtime_obs,
+            model_limitations=model_limitations,
+            model_id=model_id,
+        )
         probe_results: list[dict[str, Any]] = []
         # Warmup requests excluded from steady-state TPS & accuracy.
         if warmups > 0 and packs and packs[0].get("probes"):
             w_probe = packs[0]["probes"][0]
             for w_idx in range(1, warmups + 1):
-                w_payload = dict(w_probe["input"])
-                if eff_min_max_tokens > 0 and int(w_payload.get("max_tokens") or 0) < eff_min_max_tokens:
-                    w_payload["max_tokens"] = eff_min_max_tokens
-                w_res = rt.execute_request(w_payload)
+                w_payload, _w_cmeta, w_cerr = _apply_output_ceiling(
+                    dict(w_probe["input"]),
+                    probe=w_probe,
+                    eff_min_max_tokens=eff_min_max_tokens,
+                    ctx_per_slot=ctx_per_slot,
+                    model_max_output_tokens=model_max_output_tokens,
+                )
+                if w_cerr is not None:
+                    continue
+                w_res = _call_adapter_execute(
+                    rt,
+                    w_payload,
+                    turn_wall_timeout_s=eff_turn_wall_s,
+                    stream_idle_timeout_s=eff_stream_idle_s,
+                )
                 probe_results.append(
                     {
                         "phase": "warmup",
@@ -464,12 +612,48 @@ class OsirisPipeline:
         for rep_idx in range(1, max(1, repetitions) + 1):
             for pack in packs:
                 for probe in pack.get("probes") or []:
-                    payload = dict(probe["input"])
-                    orig_max_tokens = payload.get("max_tokens")
-                    max_tokens_floored = False
-                    if eff_min_max_tokens > 0 and int(orig_max_tokens or 0) < eff_min_max_tokens:
-                        payload["max_tokens"] = eff_min_max_tokens
-                        max_tokens_floored = True
+                    payload, ceiling_meta, ceiling_error = _apply_output_ceiling(
+                        dict(probe["input"]),
+                        probe=probe,
+                        eff_min_max_tokens=eff_min_max_tokens,
+                        ctx_per_slot=ctx_per_slot,
+                        model_max_output_tokens=model_max_output_tokens,
+                    )
+                    max_tokens_floored = bool(ceiling_meta["max_tokens_floored"])
+                    if ceiling_error is not None:
+                        eff_ctx = ((dossier.get("target") or {}).get("eval_context") or {})
+                        probe_results.append(
+                            {
+                                "phase": "warm",
+                                "pack_id": pack["pack_id"],
+                                "probe_id": probe["probe_id"],
+                                "rubric_sha256": probe["rubric_sha256"],
+                                "repeat_index": rep_idx,
+                                "first_pass_ok": False,
+                                "recovered_ok": False,
+                                "detail": ceiling_error,
+                                "finish_reason": None,
+                                "prompt_tokens": ceiling_meta["est_prompt_tokens"],
+                                "completion_tokens": 0,
+                                "ttft_ms": None,
+                                "total_ms": 0.0,
+                                "prefill_tps": None,
+                                "decode_tps": None,
+                                "cost_usd": None,
+                                "api_duration_ms": None,
+                                "metadata": {
+                                    **ceiling_meta,
+                                    "stop_reason": "prompt_exceeds_ctx",
+                                    "infra_error": True,
+                                    "outcome": "failed_error",
+                                    "outcome_class": "failed_infra",
+                                    "nudge_policy": str(eff_ctx.get("nudge_policy") or "none"),
+                                    "nudge_attempts": 0,
+                                },
+                                "error": ceiling_error,
+                            }
+                        )
+                        continue
                     had_native_rf = bool(payload.get("response_format"))
                     schema_obj = (probe.get("rubric") or {}).get("schema")
                     if had_native_rf:
@@ -507,9 +691,8 @@ class OsirisPipeline:
                         eff_pol = str(eff_ctx.get("nudge_policy") or "none")
                         eff_max = int(eff_ctx.get("nudge_retries_max") or 0)
                         meta = {
+                            **ceiling_meta,
                             "schema_enforcement_mode": schema_mode,
-                            "effective_max_tokens": payload.get("max_tokens"),
-                            "max_tokens_floored": max_tokens_floored,
                             "tool_loop_turns": loop_out.turns,
                             "interventions": loop_out.interventions,
                             "nudge_policy": eff_pol,
@@ -527,6 +710,14 @@ class OsirisPipeline:
                                 else ("pass_at_1" if first_ok else ("pass_tool_loop" if rec_ok else "failed"))
                             ),
                         }
+                        meta["outcome_class"] = classify_probe_outcome(
+                            first_pass_ok=first_ok,
+                            recovered_ok=rec_ok,
+                            finish_reason=loop_out.finish_reason,
+                            error=loop_out.error,
+                            detail=detail,
+                            metadata=meta,
+                        )
                         probe_results.append(
                             {
                                 "phase": "warm",
@@ -551,7 +742,12 @@ class OsirisPipeline:
                             }
                         )
                         continue
-                    res = rt.execute_request(payload)
+                    res = _call_adapter_execute(
+                        rt,
+                        payload,
+                        turn_wall_timeout_s=eff_turn_wall_s,
+                        stream_idle_timeout_s=eff_stream_idle_s,
+                    )
                     first_error = res.error
                     if res.error:
                         first_ok, first_detail = False, f"runtime_error:{res.error}"
@@ -583,8 +779,7 @@ class OsirisPipeline:
                     nudge_attempts = 0
                     meta = dict(getattr(res, "metadata", {}) or {})
                     meta.setdefault("schema_enforcement_mode", schema_mode)
-                    meta["effective_max_tokens"] = payload.get("max_tokens")
-                    meta["max_tokens_floored"] = max_tokens_floored
+                    meta.update(ceiling_meta)
                     eff_ctx = ((dossier.get("target") or {}).get("eval_context") or {})
                     eff_nudge_policy = str(eff_ctx.get("nudge_policy") or "none")
                     nudge_max = max(0, int(eff_ctx.get("nudge_retries_max") or 0))
@@ -622,7 +817,12 @@ class OsirisPipeline:
                                 }
                             )
                             retry_payload = {**payload, "messages": retry_messages}
-                            r_res = rt.execute_request(retry_payload)
+                            r_res = _call_adapter_execute(
+                                rt,
+                                retry_payload,
+                                turn_wall_timeout_s=eff_turn_wall_s,
+                                stream_idle_timeout_s=eff_stream_idle_s,
+                            )
                             r_ms = float(r_res.total_ms or 0.0)
                             r_pt = int(r_res.prompt_tokens or 0)
                             r_ct = int(r_res.completion_tokens or 0)
@@ -683,6 +883,14 @@ class OsirisPipeline:
                     meta["nudge_cost_usd"] = round(nudge_cost_usd_cum, 6) if nudge_cost_usd_cum is not None else None
                     meta["nudge_skip_reason"] = nudge_skip_reason
                     meta["outcome"] = outcome
+                    meta["outcome_class"] = classify_probe_outcome(
+                        first_pass_ok=first_ok,
+                        recovered_ok=rec_ok,
+                        finish_reason=final_finish_reason,
+                        error=first_error,
+                        detail=detail,
+                        metadata=meta,
+                    )
                     meta["turns_to_pass"] = turns_to_pass
                     meta["ttc_ms"] = round(total_ms_cum, 2)
                     probe_results.append(

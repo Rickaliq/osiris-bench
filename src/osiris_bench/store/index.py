@@ -251,8 +251,10 @@ def _extract_pathology_metrics(
     warm_samples: list[dict[str, Any]],
     campaign: dict[str, Any],
 ) -> dict[str, Any]:
-    """Extract schema-additive timeout_rate, max_tool_retries, and memory_slices."""
+    """Extract schema-additive timeout_rate, suspected_loop_count, failed_infra_count, max_tool_retries, and memory_slices."""
     timeouts = 0
+    suspected_loops = 0
+    failed_infra = 0
     retry_vals: list[int] = []
     slices: set[str] = set()
 
@@ -267,15 +269,24 @@ def _extract_pathology_metrics(
         nr = s.get("normalized_result") if isinstance(s.get("normalized_result"), dict) else {}
 
         # Timeout detection (strictly deterministic signals).
+        stop_reason = str(md.get("stop_reason") or "").strip().lower()
+        outcome_class = str(md.get("outcome_class") or "").strip().lower()
         is_timeout = (
             md.get("timed_out") is True
+            or outcome_class == "failed_turn_timeout"
+            or stop_reason in {"turn_timeout", "stream_stall"}
             or str(md.get("status") or "").strip().lower() == "timeout"
-            or str(sr.get("finish_reason") or "").strip().lower() == "timeout"
+            or str(sr.get("finish_reason") or "").strip().lower() in {"timeout", "turn_timeout", "stream_stall"}
             or "timeout" in str(sr.get("detail") or "").lower()
             or "timeout" in str(nr.get("error") or "").lower()
+            or "stream_stall" in str(nr.get("error") or "").lower()
         )
         if is_timeout:
             timeouts += 1
+        if md.get("suspected_loop") is True:
+            suspected_loops += 1
+        if outcome_class == "failed_infra" or md.get("infra_error") is True:
+            failed_infra += 1
 
         # Retry count extraction (explicit fields first, else tool_loop_turns - 1 when interventions recorded).
         interventions = md.get("interventions") if isinstance(md.get("interventions"), dict) else None
@@ -316,6 +327,8 @@ def _extract_pathology_metrics(
     canonical = [sl for sl in CANONICAL_MEMORY_SLICES if sl in slices]
     return {
         "timeout_rate": timeout_rate,
+        "suspected_loop_count": suspected_loops,
+        "failed_infra_count": failed_infra,
         "max_tool_retries": max_tool_retries,
         "memory_slices": canonical,
     }
@@ -432,6 +445,8 @@ class IndexStore:
                     quant_tier_bits REAL,
                     fit_regime_hint TEXT,
                     timeout_rate REAL,
+                    suspected_loop_count INTEGER,
+                    failed_infra_count INTEGER,
                     max_tool_retries INTEGER,
                     memory_slices_json TEXT NOT NULL DEFAULT '[]',
                     integrity_flags_json TEXT NOT NULL DEFAULT '[]',
@@ -502,6 +517,8 @@ class IndexStore:
                 "quant_tier_bits": "REAL",
                 "fit_regime_hint": "TEXT",
                 "timeout_rate": "REAL",
+                "suspected_loop_count": "INTEGER",
+                "failed_infra_count": "INTEGER",
                 "max_tool_retries": "INTEGER",
                 "memory_slices_json": "TEXT NOT NULL DEFAULT '[]'",
                 "integrity_flags_json": "TEXT NOT NULL DEFAULT '[]'",
@@ -773,6 +790,16 @@ class IndexStore:
             "quant_tier_bits": mq_meta["quant_tier_bits"],
             "fit_regime_hint": mq_meta["fit_regime_hint"],
             "timeout_rate": pathology["timeout_rate"],
+            "suspected_loop_count": (
+                verdict.get("suspected_loop_count")
+                if verdict.get("suspected_loop_count") is not None
+                else pathology["suspected_loop_count"]
+            ),
+            "failed_infra_count": (
+                verdict.get("failed_infra_count")
+                if verdict.get("failed_infra_count") is not None
+                else pathology["failed_infra_count"]
+            ),
             "max_tool_retries": pathology["max_tool_retries"],
             "memory_slices_json": json.dumps(pathology["memory_slices"]),
             "integrity_flags_json": json.dumps(integrity_flags),
@@ -799,7 +826,7 @@ class IndexStore:
                     ttc_ms_mean, ttc_ms_p50, ttc_ms_p90, tokens_per_solved_task, mean_tokens_all_tasks, nudge_tokens_per_recovered,
                     nudge_policy, nudge_retries_max,
                     model_family, arch_class, quant_recipe, quant_tier_bits, fit_regime_hint,
-                    timeout_rate, max_tool_retries, memory_slices_json, integrity_flags_json,
+                    timeout_rate, suspected_loop_count, failed_infra_count, max_tool_retries, memory_slices_json, integrity_flags_json,
                     warnings_json, dossier_sha256, samples_json
                 ) VALUES (
                     :run_id, :run_dir, :recorded_at, :model_id, :runtime_id, :hardware_signature,
@@ -817,7 +844,7 @@ class IndexStore:
                     :ttc_ms_mean, :ttc_ms_p50, :ttc_ms_p90, :tokens_per_solved_task, :mean_tokens_all_tasks, :nudge_tokens_per_recovered,
                     :nudge_policy, :nudge_retries_max,
                     :model_family, :arch_class, :quant_recipe, :quant_tier_bits, :fit_regime_hint,
-                    :timeout_rate, :max_tool_retries, :memory_slices_json, :integrity_flags_json,
+                    :timeout_rate, :suspected_loop_count, :failed_infra_count, :max_tool_retries, :memory_slices_json, :integrity_flags_json,
                     :warnings_json, :dossier_sha256, :samples_json
                 )
                 ON CONFLICT(run_id) DO UPDATE SET
@@ -887,6 +914,8 @@ class IndexStore:
                     quant_tier_bits=excluded.quant_tier_bits,
                     fit_regime_hint=excluded.fit_regime_hint,
                     timeout_rate=excluded.timeout_rate,
+                    suspected_loop_count=excluded.suspected_loop_count,
+                    failed_infra_count=excluded.failed_infra_count,
                     max_tool_retries=excluded.max_tool_retries,
                     memory_slices_json=excluded.memory_slices_json,
                     integrity_flags_json=excluded.integrity_flags_json,

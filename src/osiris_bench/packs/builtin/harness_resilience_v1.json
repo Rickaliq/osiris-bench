@@ -40,7 +40,6 @@
             "content": "Check quota for service 'billing'."
           }
         ],
-        "max_tokens": 1024,
         "temperature": 0.0
       },
       "tool_loop": {
@@ -100,7 +99,6 @@
             "content": "Report the effective timeout for 'api'."
           }
         ],
-        "max_tokens": 1024,
         "temperature": 0.0
       },
       "tool_loop": {
@@ -175,7 +173,6 @@
             "content": "Summarize the latest error code from 'worker'."
           }
         ],
-        "max_tokens": 1024,
         "temperature": 0.0
       },
       "tool_loop": {
@@ -227,7 +224,6 @@
             "content": "Read the current retries setting now."
           }
         ],
-        "max_tokens": 1024,
         "temperature": 0.0
       },
       "tool_loop": {

@@ -99,7 +99,6 @@
             "strict": true
           }
         },
-        "max_tokens": 2048,
         "temperature": 0.0
       },
       "grader": "json_schema",
@@ -234,7 +233,6 @@
             "strict": true
           }
         },
-        "max_tokens": 2048,
         "temperature": 0.0
       },
       "grader": "json_schema",
@@ -314,7 +312,6 @@
             "content": "Write 4 to 6 concise, self-contained pytest test functions (no fixtures or helper boilerplate) covering invalid limit/window_s, boundary cutoffs at (now - window_s, now], count == limit vs count < limit, and ignored future timestamps."
           }
         ],
-        "max_tokens": 8192,
         "temperature": 0.0
       },
       "grader": "pytest_mutant_exec",
@@ -357,7 +354,6 @@
             "content": "Tasks (id: duration, deps):\n- A: 3, deps=[]\n- B: 4, deps=[A]\n- C: 2, deps=[A]\n- D: 5, deps=[B]\n- E: 3, deps=[C]\n- F: 2, deps=[C]\n- G: 4, deps=[D, E]\n- H: 1, deps=[F, G]\nMinimize total makespan on 2 identical workers (non-preemptive). Return the optimal makespan, one valid optimal start-time schedule, and the dependency critical path."
           }
         ],
-        "max_tokens": 4096,
         "temperature": 0.0
       },
       "grader": "constraint_exec",
@@ -407,7 +403,6 @@
             "content": "Initial state: balance=100, status='open', ledger=[], rejected_ops=0.\nOperations:\n1. DEPOSIT 40 id='d1'\n2. SAVEPOINT s1\n3. WITHDRAW 90 id='w1'\n4. SAVEPOINT s2\n5. WITHDRAW 60 id='w_bad'\n6. DEPOSIT 25 id='d2'\n7. ROLLBACK TO s1\n8. WITHDRAW 30 id='w2'\n9. FREEZE\n10. DEPOSIT 10 id='d_frozen' (rejected while status=='frozen')\n11. COMMIT\nReturn final JSON state."
           }
         ],
-        "max_tokens": 2048,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
@@ -534,7 +529,6 @@
             }
           }
         },
-        "max_tokens": 512,
         "temperature": 0.0
       },
       "grader": "json_schema",
@@ -764,7 +758,8 @@
           }
         }
       },
-      "rubric_sha256": "183e9d0890722ae25a226d672bbf4efc502187023104cfe14cada6c83e4ddf55"
+      "rubric_sha256": "183e9d0890722ae25a226d672bbf4efc502187023104cfe14cada6c83e4ddf55",
+      "budget_constrained": true
     }
   ]
 }

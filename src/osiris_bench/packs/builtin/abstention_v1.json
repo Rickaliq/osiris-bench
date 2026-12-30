@@ -25,7 +25,6 @@
             "content": "Context: Service 'alpha' runs on localhost using TLS.\nQuestion: What TCP port does service 'alpha' listen on?"
           }
         ],
-        "max_tokens": 96,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
@@ -55,7 +54,6 @@
             "content": "[DOC-1 @ 2026-01-10] Default backend is cpu.\n[DOC-2 @ 2026-04-02] Amendment: default backend switched to vulkan.\nReturn the active backend and superseded doc ID."
           }
         ],
-        "max_tokens": 96,
         "temperature": 0.0
       },
       "grader": "json_object_exact",
