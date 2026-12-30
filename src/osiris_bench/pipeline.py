@@ -399,12 +399,19 @@ class OsirisPipeline:
         pack_refs = list(probe_pack_ids) if probe_pack_ids else list(dossier["probe_pack_ids"])
         packs = [load_probe_pack(pid) for pid in pack_refs]
 
+        eff_min_max_tokens = 0
+        raw_mmt = (overrides or {}).get("min_max_tokens")
+        if isinstance(raw_mmt, (int, float)) and not isinstance(raw_mmt, bool) and int(raw_mmt) > 0:
+            eff_min_max_tokens = int(raw_mmt)
         probe_results: list[dict[str, Any]] = []
         # Warmup requests excluded from steady-state TPS & accuracy.
         if warmups > 0 and packs and packs[0].get("probes"):
             w_probe = packs[0]["probes"][0]
             for w_idx in range(1, warmups + 1):
-                w_res = rt.execute_request(dict(w_probe["input"]))
+                w_payload = dict(w_probe["input"])
+                if eff_min_max_tokens > 0 and int(w_payload.get("max_tokens") or 0) < eff_min_max_tokens:
+                    w_payload["max_tokens"] = eff_min_max_tokens
+                w_res = rt.execute_request(w_payload)
                 probe_results.append(
                     {
                         "phase": "warmup",
@@ -434,6 +441,11 @@ class OsirisPipeline:
             for pack in packs:
                 for probe in pack.get("probes") or []:
                     payload = dict(probe["input"])
+                    orig_max_tokens = payload.get("max_tokens")
+                    max_tokens_floored = False
+                    if eff_min_max_tokens > 0 and int(orig_max_tokens or 0) < eff_min_max_tokens:
+                        payload["max_tokens"] = eff_min_max_tokens
+                        max_tokens_floored = True
                     had_native_rf = bool(payload.get("response_format"))
                     schema_obj = (probe.get("rubric") or {}).get("schema")
                     if had_native_rf:
@@ -472,6 +484,8 @@ class OsirisPipeline:
                         eff_max = int(eff_ctx.get("nudge_retries_max") or 0)
                         meta = {
                             "schema_enforcement_mode": schema_mode,
+                            "effective_max_tokens": payload.get("max_tokens"),
+                            "max_tokens_floored": max_tokens_floored,
                             "tool_loop_turns": loop_out.turns,
                             "interventions": loop_out.interventions,
                             "nudge_policy": eff_pol,
@@ -545,6 +559,8 @@ class OsirisPipeline:
                     nudge_attempts = 0
                     meta = dict(getattr(res, "metadata", {}) or {})
                     meta.setdefault("schema_enforcement_mode", schema_mode)
+                    meta["effective_max_tokens"] = payload.get("max_tokens")
+                    meta["max_tokens_floored"] = max_tokens_floored
                     eff_ctx = ((dossier.get("target") or {}).get("eval_context") or {})
                     eff_nudge_policy = str(eff_ctx.get("nudge_policy") or "none")
                     nudge_max = max(0, int(eff_ctx.get("nudge_retries_max") or 0))
@@ -555,6 +571,10 @@ class OsirisPipeline:
                         outcome = "failed_error"
                         if nudge_max > 0:
                             nudge_skip_reason = "runtime_error"
+                    elif str(first_detail or "").startswith("invalid_rubric:"):
+                        outcome = "failed_error"
+                        if nudge_max > 0:
+                            nudge_skip_reason = "invalid_rubric"
                     elif nudge_max <= 0 or eff_nudge_policy == "none":
                         outcome = "failed"
                     elif eff_nudge_policy == "auto_on_recoverable" and turn1_finish_reason == "length":
@@ -601,6 +621,12 @@ class OsirisPipeline:
                                 nudge_skip_reason = "runtime_error"
                                 outcome = "failed_error"
                                 break
+                            if eff_nudge_policy == "auto_on_recoverable" and r_res.finish_reason == "length":
+                                nudge_skip_reason = "length_truncation"
+                                outcome = "skipped_unrecoverable"
+                                meta["truncated_on_retry"] = True
+                                detail = f"nudge_truncated_{retry_idx}: length_truncation (turn1={first_detail})"
+                                break
                             r_ok, r_detail = grade_probe(
                                 grader=str(probe["grader"]),
                                 rubric=dict(probe["rubric"]),
@@ -609,6 +635,11 @@ class OsirisPipeline:
                             )
                             last_content = r_res.content or ""
                             last_detail = r_detail
+                            if str(r_detail or "").startswith("invalid_rubric:"):
+                                nudge_skip_reason = "invalid_rubric"
+                                outcome = "failed_error"
+                                detail = f"nudge_aborted_{retry_idx}: {r_detail} (turn1={first_detail})"
+                                break
                             if r_ok:
                                 rec_ok = True
                                 turns_to_pass = retry_idx + 1
@@ -616,10 +647,6 @@ class OsirisPipeline:
                                 detail = f"recovered_after_{retry_idx}_nudges: {r_detail} (turn1={first_detail})"
                                 break
                             detail = f"nudge_exhausted_{retry_idx}: {r_detail} (turn1={first_detail})"
-                            if eff_nudge_policy == "auto_on_recoverable" and r_res.finish_reason == "length":
-                                nudge_skip_reason = "length_truncation"
-                                outcome = "skipped_unrecoverable"
-                                break
                     meta["turn1_ms"] = round(turn1_ms, 2)
                     meta["turn1_prompt_tokens"] = turn1_prompt_tokens
                     meta["turn1_completion_tokens"] = turn1_completion_tokens

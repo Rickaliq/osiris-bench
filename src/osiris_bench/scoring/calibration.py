@@ -454,6 +454,7 @@ def evaluate_stack_tax_vs_lift(
     ttc_p50_delta = _opt_delta("ttc_ms_p50")
     ttc_p90_delta = _opt_delta("ttc_ms_p90")
     tok_per_solved_delta = _opt_delta("tokens_per_solved_task")
+    mean_tokens_all_delta = _opt_delta("mean_tokens_all_tasks")
     base_p50 = baseline_run.get("ttc_ms_p50")
     meaningful_p50_gain = False
     if ttc_p50_delta is not None and ttc_p50_delta < 0:
@@ -503,6 +504,8 @@ def evaluate_stack_tax_vs_lift(
         "ttc_ms_p50_delta": ttc_p50_delta,
         "ttc_ms_p90_delta": ttc_p90_delta,
         "tokens_per_solved_delta": tok_per_solved_delta,
+        "mean_tokens_all_tasks_delta": mean_tokens_all_delta,
+        "nudge_tokens_per_recovered": candidate_run.get("nudge_tokens_per_recovered"),
         "fixed_count": int(fixed_count),
         "regressed_count": int(regressed_count),
         "pareto_dominant": pareto_dominant,

@@ -73,6 +73,8 @@ def grade_pytest_exec(
     rc, out = _run_pytest_source(src, int(rubric.get("timeout_s") or 15))
     if rc == -1:
         return False, "pytest_timeout"
+    if rc == 5 and harness.strip():
+        return False, "invalid_rubric:pytest_no_tests_collected"
     if rc != 0:
         summary = _summarize_pytest_failure(out)
         return False, f"pytest_failed:{rc}:{summary}" if summary else f"pytest_failed:{rc}"

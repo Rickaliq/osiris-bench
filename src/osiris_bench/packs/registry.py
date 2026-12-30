@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -129,6 +130,12 @@ def validate_probe_pack(pack: dict[str, Any]) -> list[str]:
             if rec_sha != actual_sha:
                 errors.append(
                     f"probes[{idx}] ({probe.get('probe_id')}) rubric_sha256 mismatch: expected {actual_sha}, got {rec_sha}"
+                )
+        if probe.get("grader") == "pytest_exec":
+            harness = str(rubric.get("test_harness") or "").strip()
+            if harness and not re.search(r"^\s*(?:async\s+)?def\s+test_|^\s*class\s+Test", harness, re.MULTILINE):
+                errors.append(
+                    f"probes[{idx}] ({probe.get('probe_id')}) pytest_exec test_harness has no def test_* or class Test* (causes pytest exit code 5)"
                 )
     return errors
 

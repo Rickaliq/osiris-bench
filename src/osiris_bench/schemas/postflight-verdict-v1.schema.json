@@ -48,6 +48,8 @@
     "ttc_ms_p50": { "type": ["number", "null"] },
     "ttc_ms_p90": { "type": ["number", "null"] },
     "tokens_per_solved_task": { "type": ["number", "null"] },
+    "mean_tokens_all_tasks": { "type": ["number", "null"] },
+    "nudge_tokens_per_recovered": { "type": ["number", "null"] },
     "nudge_policy": { "type": "string" },
     "nudge_retries_max": { "type": "integer", "minimum": 0 },
     "harness_lift": { "type": ["number", "null"] },

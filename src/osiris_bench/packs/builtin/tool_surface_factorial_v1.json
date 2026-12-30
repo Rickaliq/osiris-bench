@@ -278,7 +278,7 @@
             }
           }
         ],
-        "max_tokens": 256,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "tool_call_assertion",
@@ -377,7 +377,7 @@
             }
           }
         ],
-        "max_tokens": 256,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "tool_call_assertion",
@@ -432,7 +432,7 @@
             }
           }
         ],
-        "max_tokens": 256,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "tool_call_assertion",
@@ -705,7 +705,7 @@
             }
           }
         ],
-        "max_tokens": 256,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "tool_call_assertion",
@@ -806,7 +806,7 @@
             }
           }
         ],
-        "max_tokens": 256,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "tool_call_assertion",
@@ -863,7 +863,7 @@
             }
           }
         ],
-        "max_tokens": 256,
+        "max_tokens": 1024,
         "temperature": 0.0
       },
       "grader": "tool_call_assertion",

@@ -114,6 +114,11 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
         "repetitions": int(raw.get("repetitions") if raw.get("repetitions") is not None else 1),
         "enforce_schema": str(raw.get("enforce_schema") or "off").strip(),
         "base_overrides": base_overrides,
+        "min_max_tokens": (
+            int(raw["min_max_tokens"])
+            if raw.get("min_max_tokens") is not None and int(raw["min_max_tokens"]) > 0
+            else None
+        ),
         "force_include": force_include,
         "conditions": conditions,
     }

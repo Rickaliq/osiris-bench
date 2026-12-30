@@ -122,6 +122,10 @@ def _check_first_pass_grading(
     ttc_p50 = _percentile(ttc_vals, 50.0)
     ttc_p90 = _percentile(ttc_vals, 90.0)
     tokens_per_solved = round(total_tokens / rec_ok, 2) if (rec_ok > 0 and saw_tokens) else None
+    mean_tokens_all = round(total_tokens / len(warm), 2) if (warm and saw_tokens) else None
+    nudge_tokens_per_recovered = (
+        round(nudge_tokens_total / nudge_recovered_count, 2) if nudge_recovered_count > 0 else None
+    )
     mean_nudges = round(nudge_attempts_sum / len(warm), 3)
     nudge_lift = round(rca - fpa, 4)
 
@@ -148,6 +152,8 @@ def _check_first_pass_grading(
             "ttc_ms_p50": ttc_p50,
             "ttc_ms_p90": ttc_p90,
             "tokens_per_solved_task": tokens_per_solved,
+            "mean_tokens_all_tasks": mean_tokens_all,
+            "nudge_tokens_per_recovered": nudge_tokens_per_recovered,
             "nudge_policy": nudge_policy,
             "nudge_retries_max": nudge_retries_max,
             "recovery_attempted": any(
@@ -363,6 +369,8 @@ def verify_postflight(
         "ttc_ms_p50": c3.get("ttc_ms_p50"),
         "ttc_ms_p90": c3.get("ttc_ms_p90"),
         "tokens_per_solved_task": c3.get("tokens_per_solved_task"),
+        "mean_tokens_all_tasks": c3.get("mean_tokens_all_tasks"),
+        "nudge_tokens_per_recovered": c3.get("nudge_tokens_per_recovered"),
         "nudge_policy": c3.get("nudge_policy", "none"),
         "nudge_retries_max": c3.get("nudge_retries_max", 0),
         "harness_lift": harness_lift,

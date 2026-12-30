@@ -466,7 +466,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.conditions
             else list(matrix_spec.get("conditions") or [])
         )
-        base_overrides = {**(matrix_spec.get("base_overrides") or {}), **(_build_overrides(args) or {})} or None
+        base_overrides = {**(matrix_spec.get("base_overrides") or {}), **(_build_overrides(args) or {})}
+        if matrix_spec.get("min_max_tokens") is not None and "min_max_tokens" not in base_overrides:
+            base_overrides["min_max_tokens"] = int(matrix_spec["min_max_tokens"])
+        base_overrides = base_overrides or None
         pipe = OsirisPipeline(runs_dir=args.runs_dir, index_db_path=args.index_db)
         abl = pipe.ablate(
             model_id=model_id,
