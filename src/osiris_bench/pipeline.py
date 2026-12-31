@@ -1374,6 +1374,8 @@ class OsirisPipeline:
                     "layer_preset": cond_preset,
                     "nudge_policy": cond.get("nudge_policy"),
                     "nudge_retries_max": cond_nudge_retries or 0,
+                    "nudge_feedback_level": cond.get("nudge_feedback_level"),
+                    "nudge_feedback_schedule": cond.get("nudge_feedback_schedule"),
                     "overrides": merged_overrides or {},
                     "adapter_options": cond_opts,
                 }

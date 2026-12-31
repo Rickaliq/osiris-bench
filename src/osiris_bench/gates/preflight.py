@@ -651,6 +651,7 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
                 layer_preset=eval_ctx.get("layer_preset"),
                 nudge_policy=eval_ctx.get("nudge_policy"),
                 nudge_retries_max=eval_ctx.get("nudge_retries_max"),
+                nudge_feedback_level=eval_ctx.get("nudge_feedback_level"),
                 pack_set_hash=pack_set_hash,
                 config_profile_sha256=eval_ctx.get("config_profile_sha256"),
             )

@@ -521,3 +521,161 @@ def test_escalating_feedback_schedule_validation_and_execution(tmp_path: Path) -
     for p in (p1, p2):
         for pat in ORACLE_LEAK_PATTERNS:
             assert pat.search(p) is None
+
+
+def test_ablate_branches_turn1_with_distinct_feedback_profile_hashes(tmp_path: Path) -> None:
+    from osiris_bench.config.schema import compute_config_profile_sha256, validate_matrix_spec
+    from osiris_bench.store.index import IndexStore
+
+    rubric = {"expected": {"ok": True}}
+    pack_path = tmp_path / "p_tier_branch.json"
+    pack_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "osiris-probe-pack/v1",
+                "pack_id": "tmp_tier_branch_pack",
+                "modality": "text",
+                "covers_capabilities": ["json_schema_strict", "tool_calling"],
+                "probes": [
+                    {
+                        "probe_id": "p1",
+                        "grader": "json_object_exact",
+                        "input": {"messages": [{"role": "user", "content": "return ok=true"}]},
+                        "rubric": rubric,
+                        "rubric_sha256": canonical_sha256(rubric),
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class BranchSpy:
+        def __init__(self) -> None:
+            self.turn1_calls = 0
+            self.retry_prompts: list[str] = []
+
+        def observe_runtime_config(self) -> dict[str, Any]:
+            return {}
+
+        def execute_request(self, payload: dict[str, Any], *, timeout_s: float | None = None) -> InferenceResult:
+            msgs = payload.get("messages") or []
+            if len(msgs) <= 2:
+                self.turn1_calls += 1
+                return InferenceResult(
+                    content='{"ok": false}',
+                    finish_reason="stop",
+                    prompt_tokens=10,
+                    completion_tokens=6,
+                    total_ms=20.0,
+                    decode_tps=30.0,
+                )
+            self.retry_prompts.append(str(msgs[-1]["content"]))
+            return InferenceResult(
+                content='{"ok": true}' if len(msgs) >= 6 else '{"ok": false}',
+                finish_reason="stop",
+                prompt_tokens=15,
+                completion_tokens=6,
+                total_ms=20.0,
+                decode_tps=30.0,
+            )
+
+    conditions = [
+        {"label": "l0_bare", "nudge_policy": "none", "nudge_retries": 0},
+        {"label": "l1_blind", "nudge_policy": "auto_on_recoverable", "nudge_retries": 1, "nudge_feedback_level": "L1_blind_retry"},
+        {"label": "l2_syntax", "nudge_policy": "auto_on_recoverable", "nudge_retries": 1, "nudge_feedback_level": "L2_syntax_only"},
+        {"label": "l3_diag", "nudge_policy": "auto_on_recoverable", "nudge_retries": 1, "nudge_feedback_level": "L3_diagnostic_verifier"},
+        {
+            "label": "l1_to_l3",
+            "nudge_policy": "auto_on_recoverable",
+            "nudge_retries": 1,
+            "nudge_feedback_schedule": "L1_blind_retry,L3_diagnostic_verifier",
+        },
+    ]
+
+    # validate_matrix_spec must distinguish every feedback tier/schedule and block L4_oracle_leak.
+    spec = validate_matrix_spec(
+        {
+            "schema_version": "osiris-matrix/v1",
+            "matrix_id": "tier_ab",
+            "role_id": "router_triage",
+            "conditions": [{"id": c["label"], **{k: v for k, v in c.items() if k != "label"}} for c in conditions],
+        },
+        known_roles={"router_triage"},
+    )
+    spec_shas = [c["config_profile_sha256"] for c in spec["conditions"]]
+    assert len(set(spec_shas)) == 5
+
+    # Default L2 and explicit L2 share identical profile sha; string vs list schedule share identical sha.
+    base_cfg = {"nudge_policy": "auto_on_recoverable", "nudge_retries_max": 1}
+    assert compute_config_profile_sha256(base_cfg) == compute_config_profile_sha256(
+        {**base_cfg, "nudge_feedback_level": "L2_syntax_only"}
+    )
+    assert compute_config_profile_sha256(
+        {**base_cfg, "nudge_feedback_schedule": "L1_blind_retry, L3_diagnostic_verifier"}
+    ) == compute_config_profile_sha256(
+        {**base_cfg, "nudge_feedback_schedule": ["L1_blind_retry", "L3_diagnostic_verifier"]}
+    )
+
+    with pytest.raises(ValueError, match="Prohibited assistance level"):
+        validate_matrix_spec(
+            {
+                "matrix_id": "bad_l4",
+                "role_id": "router_triage",
+                "conditions": [
+                    {"id": "base", "nudge_policy": "none", "nudge_retries": 0},
+                    {"id": "leak", "nudge_policy": "auto_on_recoverable", "nudge_retries": 1, "nudge_feedback_level": "L4_oracle_leak"},
+                ],
+            },
+            known_roles={"router_triage"},
+        )
+
+    spy = BranchSpy()
+    pipe = OsirisPipeline(runs_dir=tmp_path / "runs", index_db_path=tmp_path / "idx.sqlite3")
+    abl = pipe.ablate(
+        model_id="branch-spy",
+        role_id="router_triage",
+        mode="remote",
+        probe_pack_ids=[str(pack_path)],
+        warmups=0,
+        repetitions=1,
+        adapter_factory=lambda _c: spy,
+        conditions=conditions,
+    )
+    assert spy.turn1_calls == 1
+    assert [c["turn1_reused"] for c in abl["conditions"]] == [False, True, True, True, True]
+    assert len({c["turn1_fingerprint"] for c in abl["conditions"]}) == 1
+    abl_shas = [c["config_profile_sha256"] for c in abl["conditions"]]
+    assert len(set(abl_shas)) == 5
+    assert abl_shas == spec_shas
+    assert all(cmp_res["shared_turn1_fingerprint"] is True for cmp_res in abl["comparisons"])
+
+    # find_cached_run must not collide across feedback tiers even when config_profile_sha256 is omitted.
+    store = IndexStore(tmp_path / "cache.sqlite3")
+    with store._connect() as con:
+        con.execute(
+            """
+            INSERT INTO indexed_runs (
+                run_id, run_dir, recorded_at, model_id, runtime_id, hardware_signature,
+                role_id, mode, settings_hash, settings_json, verdict, promotion_eligible,
+                pack_set_hash, probe_count, eval_layer, tool_surface, tool_protocol,
+                harness_id, harness_version, nudge_policy, nudge_retries_max,
+                nudge_feedback_level, config_profile_id, config_profile_sha256, dossier_sha256, samples_json
+            ) VALUES ('r1', ?, '2026-12-31T00:00:00Z', 'm', 'rt', 'hw', 'r', 'strict', 'sh', '{}',
+                      'VERIFIED', 1, 'psh1', 1, 'bare_model', 'none', 'none', 'none', 'v1', 'auto_on_recoverable', 1,
+                      'L1_blind_retry', 'p1', NULL, 'dsha', '[]')
+            """,
+            (str(tmp_path / "r1"),),
+        )
+    assert (
+        store.find_cached_run(
+            "m", "rt", "hw", "r", "sh", nudge_policy="auto_on_recoverable", nudge_retries_max=1, nudge_feedback_level="L1_blind_retry"
+        )
+        is not None
+    )
+    assert (
+        store.find_cached_run(
+            "m", "rt", "hw", "r", "sh", nudge_policy="auto_on_recoverable", nudge_retries_max=1, nudge_feedback_level="L3_diagnostic_verifier"
+        )
+        is None
+    )

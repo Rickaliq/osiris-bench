@@ -16,6 +16,8 @@ from osiris_bench.constants import (
     canonical_sha256,
     normalize_eval_axis,
     normalize_nudge_config,
+    normalize_nudge_feedback_level,
+    normalize_nudge_feedback_schedule,
 )
 from osiris_bench.hardware.probe import detect_hardware
 from osiris_bench.store.index import default_index_db, default_runs_dir
@@ -32,6 +34,26 @@ _KNOWN_LIMITATION_KEYS: frozenset[str] = frozenset(
 )
 
 
+def _normalize_nudge_feedback_fields(
+    *,
+    nudge_retries_max: int,
+    nudge_feedback_level: Any = None,
+    nudge_feedback_schedule: Any = None,
+) -> tuple[str | None, list[str] | None]:
+    """Normalize optional feedback tier and schedule consistently with preflight/pipeline."""
+    eff_sched = (
+        normalize_nudge_feedback_schedule(nudge_feedback_schedule)
+        if nudge_feedback_schedule is not None
+        else None
+    )
+    if nudge_feedback_level is not None or eff_sched is not None or nudge_retries_max > 0:
+        fallback = nudge_feedback_level if nudge_feedback_level is not None else (eff_sched[0] if eff_sched else None)
+        eff_lvl: str | None = normalize_nudge_feedback_level(fallback)
+    else:
+        eff_lvl = None
+    return eff_lvl, eff_sched
+
+
 def compute_config_profile_sha256(profile: dict[str, Any]) -> str:
     """Compute a deterministic SHA-256 over canonical config-profile fields."""
     opts = dict(profile.get("adapter_options") or {})
@@ -39,6 +61,12 @@ def compute_config_profile_sha256(profile: dict[str, Any]) -> str:
     if preset is None and "layer_preset" in opts:
         preset = opts.get("layer_preset")
     opts.pop("layer_preset", None)
+    retries_max = int(profile.get("nudge_retries_max") or 0)
+    eff_lvl, eff_sched = _normalize_nudge_feedback_fields(
+        nudge_retries_max=retries_max,
+        nudge_feedback_level=profile.get("nudge_feedback_level"),
+        nudge_feedback_schedule=profile.get("nudge_feedback_schedule"),
+    )
     canonical = {
         "eval_layer": profile.get("eval_layer"),
         "tool_surface": profile.get("tool_surface"),
@@ -46,7 +74,9 @@ def compute_config_profile_sha256(profile: dict[str, Any]) -> str:
         "harness_id": profile.get("harness_id"),
         "layer_preset": preset,
         "nudge_policy": profile.get("nudge_policy"),
-        "nudge_retries_max": int(profile.get("nudge_retries_max") or 0),
+        "nudge_retries_max": retries_max,
+        "nudge_feedback_level": eff_lvl,
+        "nudge_feedback_schedule": eff_sched,
         "overrides": dict(profile.get("overrides") or {}),
         "adapter_options": opts,
     }
@@ -126,6 +156,11 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
             entry.get("nudge_policy"),
             int(entry["nudge_retries"]) if entry.get("nudge_retries") is not None else None,
         )
+        n_lvl, n_sched = _normalize_nudge_feedback_fields(
+            nudge_retries_max=n_ret,
+            nudge_feedback_level=entry.get("nudge_feedback_level"),
+            nudge_feedback_schedule=entry.get("nudge_feedback_schedule"),
+        )
         cond_overrides = dict(entry.get("overrides") or {})
         cond_opts = dict(entry.get("adapter_options") or {})
         merged_overrides = {**base_overrides, **cond_overrides}
@@ -139,6 +174,8 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
                 "layer_preset": entry.get("layer_preset"),
                 "nudge_policy": n_pol,
                 "nudge_retries_max": n_ret,
+                "nudge_feedback_level": n_lvl,
+                "nudge_feedback_schedule": n_sched,
                 "overrides": merged_overrides,
                 "adapter_options": cond_opts,
             }
@@ -155,6 +192,8 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
             "stage": stage,
             "nudge_policy": n_pol,
             "nudge_retries": n_ret,
+            **({"nudge_feedback_level": n_lvl} if n_lvl is not None else {}),
+            **({"nudge_feedback_schedule": n_sched} if n_sched is not None else {}),
             "overrides": merged_overrides,
             "adapter_options": cond_opts,
             "config_profile_id": profile_id,

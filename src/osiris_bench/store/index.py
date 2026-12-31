@@ -1039,6 +1039,7 @@ class IndexStore:
         layer_preset: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries_max: int | None = None,
+        nudge_feedback_level: str | None = None,
         pack_set_hash: str | None = None,
         config_profile_sha256: str | None = None,
     ) -> dict[str, Any] | None:
@@ -1059,6 +1060,7 @@ class IndexStore:
             ("harness_version", harness_version),
             ("layer_preset", layer_preset),
             ("nudge_policy", nudge_policy),
+            ("nudge_feedback_level", nudge_feedback_level),
             ("pack_set_hash", pack_set_hash),
             ("config_profile_sha256", config_profile_sha256),
         ):
