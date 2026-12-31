@@ -305,49 +305,11 @@ def calibrate_runs(runs: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-_INFRA_STOP_REASONS: frozenset[str] = frozenset(
-    {
-        "failed_infra",
-        "unrunnable_on_target",
-        "cold_load_timeout",
-        "backend_crash",
-        "exceed_context_size_error",
-        "upstream_connection_error",
-    }
-)
-_INFRA_DETAIL_MARKERS: tuple[str, ...] = (
-    "exceed_context_size_error",
-    "cold_load_timeout",
-    "unrunnable_on_target",
-    "failed_infra",
-    "connection refused",
-    "connection reset",
-    "http 502",
-    "http 503",
-)
-
-
 def _is_infra_or_unrunnable(sample: dict[str, Any]) -> bool:
     """Return True when a sample failed due to infrastructure or target limits (not model capability)."""
-    sr = sample.get("scorer_receipt") or {}
-    nr = sample.get("normalized_result") or {}
-    for val in (
-        sr.get("outcome"),
-        sr.get("status"),
-        nr.get("stop_reason"),
-        sample.get("stop_reason"),
-        sample.get("error_kind"),
-    ):
-        if isinstance(val, str) and val.strip().lower() in _INFRA_STOP_REASONS:
-            return True
-    if sr.get("first_pass_ok") is True or sr.get("recovered_ok") is True:
-        return False
-    for text_val in (sr.get("detail"), nr.get("error"), sample.get("error")):
-        if isinstance(text_val, str):
-            low = text_val.lower()
-            if any(marker in low for marker in _INFRA_DETAIL_MARKERS):
-                return True
-    return False
+    from osiris_bench.gates.postflight import is_excluded_outcome
+
+    return is_excluded_outcome(sample)
 
 
 def compute_paired_ablation(
@@ -453,6 +415,19 @@ def compute_paired_ablation(
     reps_seen = len({k[2] for k in evaluated_keys}) if evaluated_keys else 0
     first_pass_delta = round((cand_first - base_first) / n, 4) if n else None
     recovered_delta = round((cand_rec - base_rec) / n, 4) if n else None
+    base_fp = str(baseline_run.get("turn1_fingerprint") or "").strip()
+    cand_fp = str(candidate_run.get("turn1_fingerprint") or "").strip()
+    shared_turn1_fp = bool(base_fp and cand_fp and base_fp == cand_fp)
+    if not shared_turn1_fp and evaluated_keys:
+        sample_fps = [
+            (
+                str((base_map[k].get("metadata") or {}).get("turn1_fingerprint") or "").strip(),
+                str((cand_map[k].get("metadata") or {}).get("turn1_fingerprint") or "").strip(),
+            )
+            for k in evaluated_keys
+        ]
+        if all(bf and cf and bf == cf for bf, cf in sample_fps):
+            shared_turn1_fp = True
     tax_vs_lift = evaluate_stack_tax_vs_lift(
         baseline_run=baseline_run,
         candidate_run=candidate_run,
@@ -462,6 +437,7 @@ def compute_paired_ablation(
         regressed_count=len(regressed),
         reps_seen=reps_seen,
         excluded_infra_count=len(excluded_infra),
+        shared_turn1_fingerprint=shared_turn1_fp,
     )
     return {
         "baseline_run_id": baseline_run.get("run_id"),
@@ -472,6 +448,7 @@ def compute_paired_ablation(
         "candidate_tool_surface": candidate_run.get("tool_surface") or "unspecified",
         "baseline_config_profile_id": baseline_run.get("config_profile_id"),
         "candidate_config_profile_id": candidate_run.get("config_profile_id"),
+        "shared_turn1_fingerprint": shared_turn1_fp,
         "shared_samples": n,
         "excluded_infra_count": len(excluded_infra),
         "excluded_infra_keys": excluded_infra,
@@ -505,6 +482,7 @@ def evaluate_stack_tax_vs_lift(
     min_p50_gain_pct: float = 0.05,
     min_tokens_gain: float = 10.0,
     excluded_infra_count: int = 0,
+    shared_turn1_fingerprint: bool = False,
 ) -> dict[str, Any]:
     """Evaluate a role config stack against its baseline anchor without touching bare-model promotion_eligible."""
 
@@ -533,6 +511,57 @@ def evaluate_stack_tax_vs_lift(
     meaningful_tok_gain = tok_per_solved_delta is not None and (-tok_per_solved_delta) >= float(min_tokens_gain)
     meaningful_eff_gain = meaningful_p50_gain or meaningful_tok_gain
 
+    base_verdict = str(baseline_run.get("verdict") or "").strip().upper()
+    cand_verdict = str(candidate_run.get("verdict") or "").strip().upper()
+    ineligible_verdict = base_verdict in {"FAILED", "BLOCKED"} or cand_verdict in {"FAILED", "BLOCKED"}
+
+    stratum_mismatch = False
+    for skey in ("pack_set_hash", "settings_hash", "hardware_signature", "harness_version"):
+        bv = baseline_run.get(skey)
+        cv = candidate_run.get(skey)
+        if bv and cv and str(bv) != str(cv):
+            stratum_mismatch = True
+            break
+
+    has_skew = bool(
+        baseline_run.get("setting_skew")
+        or candidate_run.get("setting_skew")
+        or baseline_run.get("out_of_envelope")
+        or candidate_run.get("out_of_envelope")
+    )
+    timeout_count = int(baseline_run.get("failed_turn_timeout_count") or 0) + int(
+        candidate_run.get("failed_turn_timeout_count") or 0
+    )
+    low_power = bool(reps_seen < 3)
+
+    nudge_rec = candidate_run.get("nudge_recovered_count")
+    tl_rec = candidate_run.get("tool_loop_recovered_count")
+    nudge_trig = candidate_run.get("nudge_triggered_count")
+    cand_nudge_lift = candidate_run.get("nudge_lift")
+    cand_tl_lift = candidate_run.get("tool_loop_lift")
+    # Shared Turn 1 fingerprint only proves causal post-Turn-1 attribution when Turn 1 accuracy did not shift.
+    shared_turn1_attributed = bool(
+        shared_turn1_fingerprint
+        and (first_pass_delta is None or first_pass_delta == 0)
+    )
+    has_causal_recovery = bool(
+        shared_turn1_attributed
+        or (isinstance(nudge_rec, int) and nudge_rec > 0)
+        or (isinstance(tl_rec, int) and tl_rec > 0)
+        or (nudge_rec is None and isinstance(cand_nudge_lift, (int, float)) and cand_nudge_lift > 0)
+        or (tl_rec is None and isinstance(cand_tl_lift, (int, float)) and cand_tl_lift > 0)
+    )
+    turn1_variance_only = (
+        resolved_delta is not None
+        and resolved_delta > 0
+        and not has_causal_recovery
+        and (
+            (first_pass_delta is not None and first_pass_delta > 0)
+            or (isinstance(nudge_trig, int) and nudge_trig == 0)
+            or (isinstance(nudge_rec, int) and nudge_rec == 0 and (tl_rec is None or tl_rec == 0))
+        )
+    )
+
     no_regression = regressed_count == 0
     lifted = resolved_delta is not None and resolved_delta > 0
     # Symmetric noise deadbands prevent ±jitter from vetoing real token/accuracy wins.
@@ -547,22 +576,53 @@ def evaluate_stack_tax_vs_lift(
         and no_eff_regression
         and meaningful_eff_gain
     )
-    stack_eligible = bool(no_regression and (lifted or cheaper_same_acc))
-    pareto_dominant = bool(
-        no_regression
-        and (resolved_delta is not None and resolved_delta >= 0)
-        and no_eff_regression
-        and (lifted or meaningful_eff_gain)
-    )
-    reason = (
-        "regressed_vs_anchor"
-        if not no_regression
-        else "lifted_resolved_accuracy"
-        if lifted
-        else "efficiency_gain_same_accuracy"
-        if cheaper_same_acc
-        else "no_lift_or_efficiency_gain"
-    )
+
+    if ineligible_verdict:
+        stack_eligible = False
+        pareto_dominant = False
+        reason = "ineligible_verdict"
+    elif stratum_mismatch:
+        stack_eligible = False
+        pareto_dominant = False
+        reason = "stratum_mismatch"
+    elif has_skew:
+        stack_eligible = False
+        pareto_dominant = False
+        reason = "setting_skew_or_out_of_envelope"
+    elif excluded_infra_count > 0:
+        stack_eligible = False
+        pareto_dominant = False
+        reason = "excluded_infra_present"
+    elif timeout_count > 0:
+        stack_eligible = False
+        pareto_dominant = False
+        reason = "turn_timeout_present"
+    elif not no_regression:
+        stack_eligible = False
+        pareto_dominant = False
+        reason = "regressed_vs_anchor"
+    elif low_power:
+        stack_eligible = False
+        pareto_dominant = False
+        reason = "low_repeat_power"
+    elif turn1_variance_only:
+        stack_eligible = False
+        pareto_dominant = False
+        reason = "turn1_variance_unattributed"
+    else:
+        stack_eligible = bool(lifted or cheaper_same_acc)
+        pareto_dominant = bool(
+            (resolved_delta is not None and resolved_delta >= 0)
+            and no_eff_regression
+            and (lifted or meaningful_eff_gain)
+        )
+        reason = (
+            "lifted_resolved_accuracy"
+            if lifted
+            else "efficiency_gain_same_accuracy"
+            if cheaper_same_acc
+            else "no_lift_or_efficiency_gain"
+        )
     return {
         "first_pass_delta": first_pass_delta,
         "resolved_delta": resolved_delta,
@@ -578,10 +638,12 @@ def evaluate_stack_tax_vs_lift(
         "fixed_count": int(fixed_count),
         "regressed_count": int(regressed_count),
         "excluded_infra_count": int(excluded_infra_count),
+        "failed_turn_timeout_count": timeout_count,
+        "shared_turn1_fingerprint": bool(shared_turn1_fingerprint),
         "pareto_dominant": pareto_dominant,
         "stack_promotion_eligible": stack_eligible,
         "reason": reason,
-        "low_repeat_power": bool(reps_seen < 3),
+        "low_repeat_power": low_power,
     }
 
 

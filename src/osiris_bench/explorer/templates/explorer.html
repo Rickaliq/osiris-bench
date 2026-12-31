@@ -374,7 +374,7 @@ function detailHtml(r, colspan = 11) {
       · Duration: ${fmtDuration(r.total_ms)} · Thinking tok: ${r.thinking_tokens != null ? esc(r.thinking_tokens) : "—"} (${r.wall_ms_per_thinking_token != null ? fmtNum(r.wall_ms_per_thinking_token, 1) + " ms/tok" : "—"})
       · Timeout rate: ${r.timeout_rate != null ? fmtPct(r.timeout_rate) : "—"} · Max tool retries: ${r.max_tool_retries != null ? esc(r.max_tool_retries) : "—"}
       · Harness: <code>${esc(r.harness_version || "unversioned")}</code> · Nudge: <code>${esc(r.nudge_policy || "none")}:${esc(r.nudge_retries_max ?? 0)}</code>
-      · Resolved: ${fmtPct(r.resolved_accuracy)} (lift: ${r.nudge_lift != null ? fmtDelta(r.nudge_lift) : "—"}, mean nudges: ${r.mean_nudges != null ? fmtNum(r.mean_nudges, 3) : "—"}, avg turns: ${r.avg_turns_to_pass != null ? fmtNum(r.avg_turns_to_pass, 3) : "—"})
+      · Resolved: ${r.recovery_active === false ? "—" : `${fmtPct(r.resolved_accuracy)} (lift: ${r.nudge_lift != null ? fmtDelta(r.nudge_lift) : "—"}, mean nudges: ${r.mean_nudges != null ? fmtNum(r.mean_nudges, 3) : "—"}, avg turns: ${r.avg_turns_to_pass != null ? fmtNum(r.avg_turns_to_pass, 3) : "—"})`}
       · Nudge overhead: ${r.nudge_tokens_total != null ? Number(r.nudge_tokens_total).toLocaleString() + " tok" : "—"} / ${fmtDuration(r.nudge_ms_total)} · Skipped: ${r.nudge_skipped_count ?? "—"} · TTC mean/p50/p90: ${fmtDuration(r.ttc_ms_mean)} / ${fmtDuration(r.ttc_ms_p50)} / ${fmtDuration(r.ttc_ms_p90)}
       · Cost: ${fmtCost(r.cost_usd)}${cross}${memSlices}
     </div>
@@ -400,13 +400,13 @@ function buildRunsTable(container, rows) {
     <tbody>${rows.map((r) => {
       const packsTitle = esc((r.pack_ids || []).join(", "));
       const isOpen = expanded.has(r.run_id);
-      const liftTag = r.harness_lift != null && r.harness_lift !== 0 ? `<div class="sub">res: ${fmtPct(r.resolved_accuracy)} (+${(r.harness_lift * 100).toFixed(1)}%)</div>` : "";
+      const liftTag = r.recovery_active !== false && r.harness_lift != null && r.harness_lift !== 0 ? `<div class="sub">res: ${fmtPct(r.resolved_accuracy)} (+${(r.harness_lift * 100).toFixed(1)}%)</div>` : "";
       const nudgeTag = (r.nudge_retries_max > 0) ? `<div class="sub mono">nudge: ${esc(r.nudge_policy || "none")}:${esc(r.nudge_retries_max)}</div>` : "";
       const verTag = r.harness_version ? `<div class="sub mono">${esc(r.harness_version)}</div>` : "";
       const flagBadge = r.has_integrity_flag ? `<span class="tag flag">flag×${r.integrity_flags.length}</span>` : "";
       const warnBadge = (r.warnings || []).length ? `<span class="tag warn">adv×${r.warnings.length}</span>` : "";
       const promoBadge = r.verdict === "VERIFIED" ? `<span class="tag">${r.promotion_eligible ? "eligible" : "not eligible"}</span>` : "";
-      const resSlaBadge = r.resolved_sla_eligible != null ? `<span class="tag">${r.resolved_sla_eligible ? "res-sla ok" : "res-sla fail"}</span>` : "";
+      const resSlaBadge = r.recovery_active !== false && r.resolved_sla_eligible != null ? `<span class="tag">${r.resolved_sla_eligible ? "res-sla ok" : "res-sla fail"}</span>` : "";
       return `<tr class="run-row" data-run-id="${esc(r.run_id)}">
         <td><strong>${esc(r.model_id)}</strong><div class="sub mono">${esc(r.model_family || "—")} · ${esc(r.quant_recipe || "unquantized/remote")} · ${esc(r.fit_regime_hint || "—")}</div><div class="sub mono">${esc(r.run_id)}</div></td>
         <td title="${esc((rolesMeta[r.role_id] || {}).description || "")}">${esc(r.role_id)}</td>

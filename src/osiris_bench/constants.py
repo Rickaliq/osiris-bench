@@ -88,12 +88,22 @@ def normalize_nudge_config(
     if policy not in NUDGE_POLICIES:
         raise ValueError(f"Invalid nudge_policy {nudge_policy!r}. Expected one of {sorted(NUDGE_POLICIES)}")
     if policy == "none":
+        if nudge_retries is not None:
+            retries = int(nudge_retries)
+            if retries < 0:
+                raise ValueError(f"nudge_retries must be >= 0, got {retries}")
+            if retries > 0:
+                raise ValueError(
+                    f"Contradictory nudge config: nudge_policy='none' cannot be paired with nudge_retries={retries}"
+                )
         return "none", 0
     retries = DEFAULT_NUDGE_RETRIES if nudge_retries is None else int(nudge_retries)
     if retries < 0:
         raise ValueError(f"nudge_retries must be >= 0, got {retries}")
     if retries == 0:
-        return "none", 0
+        raise ValueError(
+            f"Contradictory nudge config: nudge_policy={policy!r} requires nudge_retries >= 1 (got 0)"
+        )
     return policy, retries
 
 

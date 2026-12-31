@@ -143,6 +143,7 @@ def run_tool_loop(
     probe: dict[str, Any],
     *,
     base_payload: dict[str, Any],
+    execute_fn: Any | None = None,
 ) -> ToolLoopOutcome:
     """Run a bounded multi-turn mock-tool probe against any RuntimeAdapter."""
     loop_spec = probe.get("tool_loop") or {}
@@ -193,7 +194,7 @@ def run_tool_loop(
             "messages": list(messages),
             "tools": tools_payload,
         }
-        res = adapter.execute_request(req_payload)
+        res = execute_fn(req_payload) if callable(execute_fn) else adapter.execute_request(req_payload)
         outcome.turns = turn_idx
         outcome.total_ms = round(outcome.total_ms + float(res.total_ms or 0.0), 2)
         outcome.prompt_tokens += int(res.prompt_tokens or 0)

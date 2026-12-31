@@ -58,6 +58,10 @@
     "failed_infra_count": { "type": "integer", "minimum": 0 },
     "failed_turn_timeout_count": { "type": "integer", "minimum": 0 },
     "suspected_loop_count": { "type": "integer", "minimum": 0 },
+    "recovery_active": { "type": ["boolean", "null"] },
+    "out_of_envelope": { "type": "boolean" },
+    "setting_skew": { "type": "array" },
+    "turn1_fingerprint": { "type": ["string", "null"] },
     "harness_lift": { "type": ["number", "null"] },
     "checks": {
       "type": "object",

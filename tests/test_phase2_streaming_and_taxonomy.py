@@ -64,7 +64,7 @@ def test_sse_streaming_aggregates_content_reasoning_tool_calls_and_usage() -> No
                 {"choices": [], "usage": {"prompt_tokens": 20, "completion_tokens": 12}},
             ]
             for ev in events:
-                self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
                 self.wfile.flush()
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
@@ -104,9 +104,9 @@ def test_sse_usage_missing_falls_back_to_estimated_and_loop_flag_never_aborts() 
             self.end_headers()
             for _ in range(5):
                 ev = {"choices": [{"delta": {"content": repeated_line}}]}
-                self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode("utf-8"))
+                self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
                 self.wfile.flush()
-            self.wfile.write(f'data: {json.dumps({"choices": [{"finish_reason": "stop", "delta": {}}]})}\n\n'.encode("utf-8"))
+            self.wfile.write(f'data: {json.dumps({"choices": [{"finish_reason": "stop", "delta": {}}]})}\n\n'.encode())
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
 
@@ -280,8 +280,12 @@ def test_postflight_outcome_taxonomy_and_infra_exclusion() -> None:
     ]
     c3, fpa, rca = _check_first_pass_grading({"slas": {"first_pass_accuracy_min": 0.5}}, results)
     # p3 is excluded from denominator -> 1/2 = 0.5, yet status is FAILED due to infra error.
+    # No recovery mechanism is active -> recovery metrics stay None.
     assert fpa == 0.5
-    assert rca == 0.5
+    assert rca is None
+    assert c3["recovery_active"] is False
+    assert c3["resolved_accuracy"] is None
+    assert c3["nudge_lift"] is None
     assert c3["status"] == "FAILED"
     assert c3["failed_infra_count"] == 1
     assert c3["failed_turn_timeout_count"] == 1
@@ -354,8 +358,8 @@ def test_index_store_persists_suspected_loop_and_failed_infra(tmp_path: Path) ->
 
 
 def test_prompt_token_estimator_and_pack_probe_dedup() -> None:
-    from osiris_bench.pipeline import _deduplicate_pack_probes, _estimate_prompt_tokens
     from osiris_bench.packs.registry import load_probe_pack
+    from osiris_bench.pipeline import _deduplicate_pack_probes, _estimate_prompt_tokens
 
     payload = {"messages": [{"role": "user", "content": "a" * 3000}]}
     est = _estimate_prompt_tokens(payload)
@@ -372,6 +376,7 @@ def test_prompt_token_estimator_and_pack_probe_dedup() -> None:
 
 def test_role_slas_define_resolved_and_consistent_floors() -> None:
     from pathlib import Path
+
     import yaml
 
     roles_path = Path(__file__).resolve().parents[1] / "src" / "osiris_bench" / "config" / "roles.yaml"

@@ -41,6 +41,87 @@ OUTCOME_CLASSES: tuple[str, ...] = (
     "truncated_by_budget",
 )
 
+_INFRA_STOP_REASONS: frozenset[str] = frozenset(
+    {
+        "failed_infra",
+        "unrunnable_on_target",
+        "cold_load_timeout",
+        "backend_crash",
+        "exceed_context_size_error",
+        "upstream_connection_error",
+        "prompt_exceeds_ctx",
+        "http_error",
+        "connection_error",
+        "invalid_json",
+        "stream_error",
+    }
+)
+_TIMEOUT_STOP_REASONS: frozenset[str] = frozenset(
+    {
+        "turn_timeout",
+        "stream_stall",
+        "failed_turn_timeout",
+    }
+)
+_INFRA_DETAIL_MARKERS: tuple[str, ...] = (
+    "exceed_context_size_error",
+    "cold_load_timeout",
+    "unrunnable_on_target",
+    "failed_infra",
+    "prompt_exceeds_ctx",
+    "connection refused",
+    "connection reset",
+    "http 502",
+    "http 503",
+)
+
+
+def is_excluded_outcome(sample: dict[str, Any]) -> bool:
+    """Return True when a sample failed due to infrastructure or target limits (not model capability)."""
+    if not isinstance(sample, dict):
+        return False
+    md = sample.get("metadata") if isinstance(sample.get("metadata"), dict) else {}
+    sr = sample.get("scorer_receipt") if isinstance(sample.get("scorer_receipt"), dict) else {}
+    nr = sample.get("normalized_result") if isinstance(sample.get("normalized_result"), dict) else {}
+
+    md_oc = str(md.get("outcome_class") or "").strip().lower()
+    if md_oc == "failed_infra":
+        return True
+    if md_oc in {"passed", "failed_capability", "truncated_by_budget"}:
+        return False
+    if md.get("infra_error") is True:
+        return True
+    for val in (
+        sr.get("outcome"),
+        sr.get("status"),
+        nr.get("stop_reason"),
+        md.get("stop_reason"),
+        sample.get("stop_reason"),
+        sample.get("error_kind"),
+    ):
+        if isinstance(val, str) and val.strip().lower() in _INFRA_STOP_REASONS:
+            return True
+    if sr.get("first_pass_ok") is True or sr.get("recovered_ok") is True:
+        return False
+    if sample.get("first_pass_ok") is True or sample.get("recovered_ok") is True:
+        return False
+    if md_oc == "failed_turn_timeout" or md.get("timed_out") is True:
+        return False
+    for val in (
+        nr.get("stop_reason"),
+        md.get("stop_reason"),
+        sample.get("stop_reason"),
+        sample.get("error_kind"),
+    ):
+        if isinstance(val, str) and val.strip().lower() in _TIMEOUT_STOP_REASONS:
+            return False
+    for text_val in (sr.get("detail"), nr.get("error"), sample.get("error"), sample.get("detail")):
+        if isinstance(text_val, str):
+            low = text_val.lower()
+            if any(marker in low for marker in _INFRA_DETAIL_MARKERS):
+                return True
+    return False
+
 
 def classify_probe_outcome(
     *,
@@ -117,7 +198,13 @@ def _check_first_pass_grading(
 
     failed_infra_count = outcome_counts["failed_infra"]
     failed_turn_timeout_count = outcome_counts["failed_turn_timeout"]
-    truncated = sum(1 for r in warm if r.get("finish_reason") == "length")
+    truncated = sum(
+        1
+        for r in warm
+        if r.get("finish_reason") == "length"
+        or (r.get("metadata") if isinstance(r.get("metadata"), dict) else {}).get("final_finish_reason") == "length"
+        or (r.get("metadata") if isinstance(r.get("metadata"), dict) else {}).get("truncated_on_retry") is True
+    )
     first_ok = sum(1 for r in eligible if r.get("first_pass_ok") is True)
     rec_ok = sum(1 for r in eligible if r.get("recovered_ok") is True or r.get("first_pass_ok") is True)
     fpa: float | None = round(first_ok / len(eligible), 4) if eligible else None
@@ -131,6 +218,8 @@ def _check_first_pass_grading(
         errors.append(
             f"{failed_infra_count} measured probe(s) failed due to infra/runtime error (excluded from accuracy denominator)"
         )
+    if failed_turn_timeout_count > 0:
+        errors.append(f"{failed_turn_timeout_count} measured probe(s) hit turn_timeout/stream_stall")
     if truncated > 0:
         errors.append(f"{truncated} measured probe(s) truncated at max_tokens (finish_reason='length')")
 
@@ -144,14 +233,18 @@ def _check_first_pass_grading(
     nudge_recovered_count = 0
     nudge_skipped_count = 0
     tool_loop_recovered_count = 0
+    has_tool_loop_probes = False
     nudge_tokens_total = 0
     nudge_ms_total = 0.0
     nudge_cost_total = 0.0
     saw_nudge_cost = False
+    eligible_ids = {id(r) for r in eligible}
     for r in warm:
         md = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
         if md.get("nudge_policy"):
             nudge_policies.add(str(md["nudge_policy"]))
+        if md.get("tool_loop_turns") is not None or str(md.get("outcome") or "") == "pass_tool_loop":
+            has_tool_loop_probes = True
         n_att = md.get("nudge_attempts")
         if isinstance(n_att, int) and not isinstance(n_att, bool) and n_att > 0:
             nudge_attempts_sum += n_att
@@ -187,14 +280,15 @@ def _check_first_pass_grading(
             ttc = r.get("total_ms")
         if isinstance(ttc, (int, float)) and not isinstance(ttc, bool) and float(ttc) >= 0:
             ttc_vals.append(float(ttc))
-        pt = r.get("prompt_tokens")
-        ct = r.get("completion_tokens")
-        if isinstance(pt, (int, float)) and not isinstance(pt, bool):
-            total_tokens += int(pt)
-            saw_tokens = True
-        if isinstance(ct, (int, float)) and not isinstance(ct, bool):
-            total_tokens += int(ct)
-            saw_tokens = True
+        if id(r) in eligible_ids:
+            pt = r.get("prompt_tokens")
+            ct = r.get("completion_tokens")
+            if isinstance(pt, (int, float)) and not isinstance(pt, bool):
+                total_tokens += int(pt)
+                saw_tokens = True
+            if isinstance(ct, (int, float)) and not isinstance(ct, bool):
+                total_tokens += int(ct)
+                saw_tokens = True
         solved = r.get("recovered_ok") is True or r.get("first_pass_ok") is True
         if solved:
             ttp = md.get("turns_to_pass")
@@ -207,19 +301,26 @@ def _check_first_pass_grading(
     nudge_policy = str(ctx.get("nudge_policy") or (",".join(sorted(nudge_policies)) if nudge_policies else "none"))
     raw_max = ctx.get("nudge_retries_max")
     nudge_retries_max = int(raw_max) if isinstance(raw_max, int) and not isinstance(raw_max, bool) else 0
-    avg_turns = round(sum(turns_solved) / len(turns_solved), 3) if turns_solved else None
+    recovery_active = bool(
+        (nudge_retries_max > 0 and nudge_policy != "none")
+        or has_tool_loop_probes
+        or nudge_triggered_count > 0
+        or tool_loop_recovered_count > 0
+    )
+    avg_turns = (round(sum(turns_solved) / len(turns_solved), 3) if turns_solved else None) if recovery_active else None
     ttc_mean = round(sum(ttc_vals) / len(ttc_vals), 2) if ttc_vals else None
     ttc_p50 = _percentile(ttc_vals, 50.0)
     ttc_p90 = _percentile(ttc_vals, 90.0)
     denom = len(eligible)
     tokens_per_solved = round(total_tokens / rec_ok, 2) if (rec_ok > 0 and saw_tokens) else None
-    mean_tokens_all = round(total_tokens / len(warm), 2) if (warm and saw_tokens) else None
+    mean_tokens_all = round(total_tokens / denom, 2) if (denom > 0 and saw_tokens) else None
     nudge_tokens_per_recovered = (
         round(nudge_tokens_total / nudge_recovered_count, 2) if nudge_recovered_count > 0 else None
     )
-    mean_nudges = round(nudge_attempts_sum / denom, 3) if denom else 0.0
-    nudge_lift = round(nudge_recovered_count / denom, 4) if denom else 0.0
-    tool_loop_lift = round(tool_loop_recovered_count / denom, 4) if denom else 0.0
+    mean_nudges = (round(nudge_attempts_sum / denom, 3) if denom else 0.0) if recovery_active else None
+    nudge_lift = (round(nudge_recovered_count / denom, 4) if denom else 0.0) if recovery_active else None
+    tool_loop_lift = (round(tool_loop_recovered_count / denom, 4) if denom else 0.0) if recovery_active else None
+    emitted_rca = rca if recovery_active else None
 
     return (
         {
@@ -233,9 +334,10 @@ def _check_first_pass_grading(
             "failed_infra_count": failed_infra_count,
             "failed_turn_timeout_count": failed_turn_timeout_count,
             "suspected_loop_count": suspected_loop_count,
+            "recovery_active": recovery_active,
             "first_pass_accuracy": fpa,
-            "recovered_accuracy": rca,
-            "resolved_accuracy": rca,
+            "recovered_accuracy": emitted_rca,
+            "resolved_accuracy": emitted_rca,
             "nudge_lift": nudge_lift,
             "tool_loop_recovered_count": tool_loop_recovered_count,
             "tool_loop_lift": tool_loop_lift,
@@ -263,7 +365,7 @@ def _check_first_pass_grading(
             "errors": errors,
         },
         fpa,
-        rca,
+        emitted_rca,
     )
 
 
@@ -347,6 +449,8 @@ def _check_repetition_stability(
 def _check_teardown_settle(teardown: dict[str, Any] | None) -> dict[str, Any]:
     if not teardown:
         return {"status": "NOT_REPORTED", "errors": []}
+    if str(teardown.get("status") or "").upper() == "NOT_APPLICABLE":
+        return {"status": "NOT_APPLICABLE", "errors": []}
     if teardown.get("settled") is False or teardown.get("status") == "FAILED":
         reason = str(teardown.get("reason") or "teardown settle failed")
         return {"status": "FAILED", "errors": [reason]}
@@ -396,7 +500,16 @@ def verify_postflight(
     c4 = _check_repetition_stability(role_spec, probe_results)
     c5 = _check_teardown_settle(teardown)
     c6 = _check_layer_isolation(target, runtime_obs or {})
-    harness_lift = round(rca - fpa, 4) if (isinstance(fpa, float) and isinstance(rca, float)) else None
+    recovery_active = bool(c3.get("recovery_active"))
+    harness_lift = (
+        round(rca - fpa, 4)
+        if (recovery_active and isinstance(fpa, float) and isinstance(rca, float))
+        else None
+    )
+
+    setting_skew = list(dossier.get("setting_skew") or [])
+    out_of_envelope = bool(dossier.get("out_of_envelope"))
+    turn1_fp = eval_ctx.get("turn1_fingerprint")
 
     reasons: list[str] = []
     for chk in (c1, c3, c4, c5, c6):
@@ -408,12 +521,15 @@ def verify_postflight(
     resolved_sla_min = role_slas.get("resolved_accuracy_min")
     max_turns_sla = role_slas.get("avg_turns_to_pass_max")
     resolved_sla_eligible: bool | None = None
-    if resolved_sla_min is not None or max_turns_sla is not None:
+    if recovery_active and (resolved_sla_min is not None or max_turns_sla is not None):
         other_ok = (
-            "FAILED" not in {c1["status"], c4["status"], c5["status"], c6["status"]}
-            and c2["status"] != "FAILED"
-            and c2["status"] != "APPLIED_UNVERIFIED"
-            and not (mode == "remote" and c2["status"] == "APPLIED_UNVERIFIED")
+            "FAILED" not in {c1["status"], c3["status"], c4["status"], c5["status"], c6["status"]}
+            and c2["status"] not in {"FAILED", "APPLIED_UNVERIFIED"}
+            and int(c3.get("failed_infra_count") or 0) == 0
+            and int(c3.get("truncated_count") or 0) == 0
+            and int(c3.get("failed_turn_timeout_count") or 0) == 0
+            and not setting_skew
+            and not out_of_envelope
         )
         res_acc_val = c3.get("resolved_accuracy")
         avg_turns_val = c3.get("avg_turns_to_pass")
@@ -435,11 +551,15 @@ def verify_postflight(
         verdict = "APPLIED_UNVERIFIED"
         promotion_eligible = False
     else:
-        eval_ctx = target.get("eval_context") if isinstance(target.get("eval_context"), dict) else {}
         declared_layer = str(eval_ctx.get("eval_layer") or "unspecified").strip().lower()
         nudge_max = int(c3.get("nudge_retries_max") or 0)
         verdict = "VERIFIED"
-        promotion_eligible = (declared_layer in {"bare_model", "unspecified", ""}) and (nudge_max == 0)
+        promotion_eligible = (
+            declared_layer == "bare_model"
+            and nudge_max == 0
+            and not setting_skew
+            and not out_of_envelope
+        )
 
     return {
         "schema_version": SCHEMA_POSTFLIGHT,
@@ -450,6 +570,10 @@ def verify_postflight(
         "verdict": verdict,
         "promotion_eligible": promotion_eligible,
         "resolved_sla_eligible": resolved_sla_eligible,
+        "recovery_active": recovery_active,
+        "out_of_envelope": out_of_envelope,
+        "setting_skew": setting_skew,
+        "turn1_fingerprint": str(turn1_fp) if turn1_fp else None,
         "repetitions": int(c4.get("min_probe_repetitions") or 0),
         "low_repeat_power": bool(c4.get("low_repeat_power", True)),
         "first_pass_accuracy": fpa,

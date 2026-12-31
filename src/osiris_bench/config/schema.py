@@ -7,7 +7,16 @@ from typing import Any
 
 import yaml
 
-from osiris_bench.constants import SCHEMA_CONFIG, SCHEMA_MATRIX, canonical_sha256, normalize_nudge_config
+from osiris_bench.constants import (
+    EVAL_LAYERS,
+    SCHEMA_CONFIG,
+    SCHEMA_MATRIX,
+    TOOL_PROTOCOLS,
+    TOOL_SURFACES,
+    canonical_sha256,
+    normalize_eval_axis,
+    normalize_nudge_config,
+)
 from osiris_bench.hardware.probe import detect_hardware
 from osiris_bench.store.index import default_index_db, default_runs_dir
 
@@ -15,18 +24,60 @@ DEFAULT_CONFIG_PATH = Path("osiris.yaml")
 ALLOWED_MATRIX_STAGES: frozenset[str] = frozenset({"A", "B", "C"})
 
 
+ALLOWED_MODES: frozenset[str] = frozenset({"strict", "remote"})
+ALLOWED_ENFORCE_SCHEMA: frozenset[str] = frozenset({"off", "auto"})
+ALLOWED_THINKING_POLICIES: frozenset[str] = frozenset({"on", "off", "auto", "default", "unspecified"})
+_KNOWN_LIMITATION_KEYS: frozenset[str] = frozenset(
+    {"max_ctx_per_slot", "max_output_tokens", "limitation_reason", "parallel"}
+)
+
+
 def compute_config_profile_sha256(profile: dict[str, Any]) -> str:
     """Compute a deterministic SHA-256 over canonical config-profile fields."""
+    opts = dict(profile.get("adapter_options") or {})
+    preset = profile.get("layer_preset")
+    if preset is None and "layer_preset" in opts:
+        preset = opts.get("layer_preset")
+    opts.pop("layer_preset", None)
     canonical = {
         "eval_layer": profile.get("eval_layer"),
         "tool_surface": profile.get("tool_surface"),
         "tool_protocol": profile.get("tool_protocol"),
         "harness_id": profile.get("harness_id"),
-        "layer_preset": profile.get("layer_preset"),
+        "layer_preset": preset,
         "nudge_policy": profile.get("nudge_policy"),
         "nudge_retries_max": int(profile.get("nudge_retries_max") or 0),
         "overrides": dict(profile.get("overrides") or {}),
-        "adapter_options": dict(profile.get("adapter_options") or {}),
+        "adapter_options": opts,
+    }
+    return canonical_sha256(canonical)
+
+
+def compute_turn1_fingerprint(condition: dict[str, Any], run_config: dict[str, Any] | None = None) -> str:
+    """Compute a deterministic SHA-256 over Turn 1 execution inputs (excluding nudge retries)."""
+    cfg = run_config or {}
+    opts = dict(condition.get("adapter_options") or {})
+    preset = condition.get("layer_preset")
+    if preset is None and "layer_preset" in opts:
+        preset = opts.get("layer_preset")
+    opts.pop("layer_preset", None)
+    merged_overrides = {**(cfg.get("overrides") or {}), **(condition.get("overrides") or {})}
+    raw_packs = condition.get("probe_pack_ids") if condition.get("probe_pack_ids") is not None else cfg.get("probe_pack_ids")
+    canonical = {
+        "model_id": condition.get("model_id") or cfg.get("model_id"),
+        "runtime_id": condition.get("runtime_id") or cfg.get("runtime_id"),
+        "mode": condition.get("mode") or cfg.get("mode"),
+        "base_url": condition.get("base_url") or cfg.get("base_url"),
+        "eval_layer": condition.get("eval_layer"),
+        "tool_surface": condition.get("tool_surface"),
+        "tool_protocol": condition.get("tool_protocol"),
+        "harness_id": condition.get("harness_id"),
+        "layer_preset": preset,
+        "overrides": merged_overrides,
+        "adapter_options": opts,
+        "enforce_schema": condition.get("enforce_schema") or cfg.get("enforce_schema") or "off",
+        "probe_pack_ids": list(raw_packs or []),
+        "max_tokens_policy": condition.get("max_tokens_policy") or cfg.get("max_tokens_policy"),
     }
     return canonical_sha256(canonical)
 
@@ -51,6 +102,7 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
     if not isinstance(raw.get("base_overrides") or {}, dict):
         raise ValueError("'base_overrides' must be a mapping")
     seen_ids: set[str] = set()
+    seen_profile_shas: dict[str, str] = {}
     conditions: list[dict[str, Any]] = []
     for idx, entry in enumerate(raw_conditions):
         if not isinstance(entry, dict):
@@ -64,6 +116,12 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
         stage = str(entry.get("stage") or ("A" if idx == 0 else "B")).strip().upper()
         if stage not in ALLOWED_MATRIX_STAGES:
             raise ValueError(f"Invalid stage {stage!r} in condition {cid!r}; expected {sorted(ALLOWED_MATRIX_STAGES)}")
+        if entry.get("eval_layer") is not None:
+            normalize_eval_axis(entry.get("eval_layer"), EVAL_LAYERS, f"conditions[{cid}].eval_layer")
+        if entry.get("tool_surface") is not None:
+            normalize_eval_axis(entry.get("tool_surface"), TOOL_SURFACES, f"conditions[{cid}].tool_surface")
+        if entry.get("tool_protocol") is not None:
+            normalize_eval_axis(entry.get("tool_protocol"), TOOL_PROTOCOLS, f"conditions[{cid}].tool_protocol")
         n_pol, n_ret = normalize_nudge_config(
             entry.get("nudge_policy"),
             int(entry["nudge_retries"]) if entry.get("nudge_retries") is not None else None,
@@ -85,6 +143,11 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
                 "adapter_options": cond_opts,
             }
         )
+        if profile_sha in seen_profile_shas:
+            raise ValueError(
+                f"Duplicate config_profile_sha256 between conditions {seen_profile_shas[profile_sha]!r} and {cid!r} in matrix {matrix_id!r}"
+            )
+        seen_profile_shas[profile_sha] = cid
         norm: dict[str, Any] = {
             **entry,
             "id": cid,
@@ -99,7 +162,32 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
         }
         conditions.append(norm)
     packs = [str(p).strip() for p in (raw.get("packs") or []) if str(p).strip()]
-    force_include = [str(x).strip() for x in (raw.get("force_include") or []) if str(x).strip()]
+    raw_force_include = raw.get("force_include")
+    force_include: list[str] = []
+    if raw_force_include is not None:
+        if not isinstance(raw_force_include, list):
+            raise ValueError("'force_include' must be a list of strings")
+        for idx, item in enumerate(raw_force_include):
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError(f"force_include[{idx}] must be a non-empty string")
+            force_include.append(item.strip())
+    mode_val = str(raw.get("mode") or "remote").strip()
+    if mode_val not in ALLOWED_MODES:
+        raise ValueError(f"Invalid mode {mode_val!r}; expected {sorted(ALLOWED_MODES)}")
+    enforce_schema_val = str(raw.get("enforce_schema") or "off").strip()
+    if enforce_schema_val not in ALLOWED_ENFORCE_SCHEMA:
+        raise ValueError(
+            f"Invalid enforce_schema {enforce_schema_val!r}; expected {sorted(ALLOWED_ENFORCE_SCHEMA)}"
+        )
+    repetitions_val = int(raw.get("repetitions") if raw.get("repetitions") is not None else 1)
+    if repetitions_val < 1:
+        raise ValueError(f"repetitions must be >= 1, got {repetitions_val}")
+    min_max_tokens_val: int | None = None
+    if raw.get("min_max_tokens") is not None:
+        mmt = int(raw["min_max_tokens"])
+        if mmt <= 0:
+            raise ValueError(f"min_max_tokens must be > 0, got {mmt}")
+        min_max_tokens_val = mmt
     runtime_contract: dict[str, Any] | None = None
     raw_contract = raw.get("runtime_contract")
     if raw_contract is not None:
@@ -134,35 +222,49 @@ def validate_matrix_spec(raw: dict[str, Any], *, known_roles: set[str] | None = 
                     raise ValueError(f"runtime_contract.{pos_float_key} must be > 0, got {fv}")
                 runtime_contract[pos_float_key] = fv
         if raw_contract.get("thinking_policy") is not None:
-            runtime_contract["thinking_policy"] = str(raw_contract["thinking_policy"]).strip()
+            tp_pol = str(raw_contract["thinking_policy"]).strip().lower()
+            if tp_pol not in ALLOWED_THINKING_POLICIES:
+                raise ValueError(
+                    f"Invalid runtime_contract.thinking_policy {tp_pol!r}; expected {sorted(ALLOWED_THINKING_POLICIES)}"
+                )
+            runtime_contract["thinking_policy"] = tp_pol
     model_limitations: dict[str, Any] | None = None
     raw_lims = raw.get("model_limitations")
     if raw_lims is not None:
         if not isinstance(raw_lims, dict):
             raise ValueError("'model_limitations' must be a mapping")
+        for lk, lv in raw_lims.items():
+            if lk not in _KNOWN_LIMITATION_KEYS and not isinstance(lv, dict):
+                raise ValueError(f"model_limitations[{lk!r}] must be a mapping")
         model_limitations = dict(raw_lims)
-    eff_warmups = int(raw.get("warmups") if raw.get("warmups") is not None else 0)
-    if runtime_contract is not None and raw.get("warmups") is None and runtime_contract.get("warmups") is not None:
-        eff_warmups = int(runtime_contract["warmups"])
+    top_warmups = int(raw["warmups"]) if raw.get("warmups") is not None else None
+    if top_warmups is not None and top_warmups < 0:
+        raise ValueError(f"warmups must be >= 0, got {top_warmups}")
+    contract_warmups = runtime_contract.get("warmups") if runtime_contract is not None else None
+    if top_warmups is not None and contract_warmups is not None and top_warmups != int(contract_warmups):
+        raise ValueError(
+            f"Conflicting warmups ({top_warmups}) vs runtime_contract.warmups ({contract_warmups})"
+        )
+    eff_warmups = (
+        top_warmups
+        if top_warmups is not None
+        else (int(contract_warmups) if contract_warmups is not None else 0)
+    )
     return {
         "schema_version": SCHEMA_MATRIX,
         "matrix_id": matrix_id,
         "role_id": role_id,
         "model_id": str(raw.get("model_id") or "").strip() or None,
         "runtime_id": str(raw.get("runtime_id") or "openai_compat").strip(),
-        "mode": str(raw.get("mode") or "remote").strip(),
+        "mode": mode_val,
         "base_url": str(raw.get("base_url") or "").strip() or None,
         "suite": str(raw.get("suite") or "").strip() or None,
         "packs": packs,
         "warmups": eff_warmups,
-        "repetitions": int(raw.get("repetitions") if raw.get("repetitions") is not None else 1),
-        "enforce_schema": str(raw.get("enforce_schema") or "off").strip(),
+        "repetitions": repetitions_val,
+        "enforce_schema": enforce_schema_val,
         "base_overrides": base_overrides,
-        "min_max_tokens": (
-            int(raw["min_max_tokens"])
-            if raw.get("min_max_tokens") is not None and int(raw["min_max_tokens"]) > 0
-            else None
-        ),
+        "min_max_tokens": min_max_tokens_val,
         "force_include": force_include,
         **({"runtime_contract": runtime_contract} if runtime_contract is not None else {}),
         **({"model_limitations": model_limitations} if model_limitations is not None else {}),

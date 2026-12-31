@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from osiris_bench.config.resolver import EffectiveConfigResolver, extract_runtime_declared_settings
-from osiris_bench.config.schema import compute_config_profile_sha256
+from osiris_bench.config.schema import compute_config_profile_sha256, compute_turn1_fingerprint
 from osiris_bench.constants import SCHEMA_ABLATION, safe_id, utc_stamp
 from osiris_bench.gates.postflight import classify_probe_outcome, verify_postflight
 from osiris_bench.gates.preflight import PreflightRequest, detect_live_managed_fit, run_preflight
@@ -298,6 +298,73 @@ class OsirisPipeline:
             kwargs.update({k: v for k, v in adapter_options.items() if v is not None})
         return cls(**kwargs)
 
+    def _build_preflight_kwargs(
+        self,
+        *,
+        model_id: str,
+        runtime_id: str = "openai_compat",
+        role_id: str = "router_triage",
+        mode: str = "remote",
+        base_url: str = "http://127.0.0.1:8080/v1",
+        overrides: dict[str, Any] | None = None,
+        probe_pack_ids: list[str] | None = None,
+        warmups: int = 1,
+        repetitions: int = 1,
+        hardware: dict[str, Any] | None = None,
+        api_key_env: str = "OPENAI_API_KEY",
+        adapter: Any | None = None,
+        api_key: str | None = None,
+        adapter_options: dict[str, Any] | None = None,
+        eval_layer: str | None = None,
+        tool_surface: str | None = None,
+        tool_protocol: str | None = None,
+        harness_id: str | None = None,
+        layer_preset: str | None = None,
+        config_profile_id: str | None = None,
+        config_profile_sha256: str | None = None,
+        nudge_policy: str | None = None,
+        nudge_retries: int | None = None,
+        runtime_obs_override: dict[str, Any] | None = None,
+        runtime_contract: dict[str, Any] | None = None,
+        model_limitations: dict[str, Any] | None = None,
+        allow_setting_skew: bool = False,
+        promotion_eligible: bool = False,
+        turn1_fingerprint: str | None = None,
+        loaded_packs: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "model_id": model_id,
+            "runtime_id": runtime_id,
+            "role_id": role_id,
+            "mode": mode,
+            "base_url": base_url,
+            "overrides": overrides,
+            "probe_pack_ids": probe_pack_ids,
+            "warmups": warmups,
+            "repetitions": repetitions,
+            "hardware": hardware,
+            "api_key_env": api_key_env,
+            "adapter": adapter,
+            "api_key": api_key,
+            "adapter_options": adapter_options,
+            "eval_layer": eval_layer,
+            "tool_surface": tool_surface,
+            "tool_protocol": tool_protocol,
+            "harness_id": harness_id,
+            "layer_preset": layer_preset,
+            "config_profile_id": config_profile_id,
+            "config_profile_sha256": config_profile_sha256,
+            "nudge_policy": nudge_policy,
+            "nudge_retries": nudge_retries,
+            "runtime_obs_override": runtime_obs_override,
+            "runtime_contract": runtime_contract,
+            "model_limitations": model_limitations,
+            "allow_setting_skew": allow_setting_skew,
+            "promotion_eligible": promotion_eligible,
+            "turn1_fingerprint": turn1_fingerprint,
+            "loaded_packs": loaded_packs,
+        }
+
     def _preflight_with_resolved(
         self,
         *,
@@ -329,6 +396,8 @@ class OsirisPipeline:
         model_limitations: dict[str, Any] | None = None,
         allow_setting_skew: bool = False,
         promotion_eligible: bool = False,
+        turn1_fingerprint: str | None = None,
+        loaded_packs: list[dict[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         hw = hardware or detect_hardware()
         pre_obs: dict[str, Any] = dict(runtime_obs_override) if isinstance(runtime_obs_override, dict) else {}
@@ -367,12 +436,13 @@ class OsirisPipeline:
         runtime_managed_fit = False
         if mode == "strict" and not resolved.vram_fit.get("fits", True):
             runtime_managed_fit = detect_live_managed_fit(pre_obs)
-        loaded_for_ctx: list[dict[str, Any]] = []
-        for pid in list(probe_pack_ids or []):
-            try:
-                loaded_for_ctx.append(load_probe_pack(pid))
-            except (FileNotFoundError, ValueError, OSError) as exc:
-                logger.debug("Skipping pack %r during eval_context inference (preflight will report): %s", pid, exc)
+        loaded_for_ctx: list[dict[str, Any]] = list(loaded_packs) if loaded_packs else []
+        if not loaded_for_ctx:
+            for pid in list(probe_pack_ids or []):
+                try:
+                    loaded_for_ctx.append(load_probe_pack(pid))
+                except (FileNotFoundError, ValueError, OSError) as exc:
+                    logger.debug("Skipping pack %r during eval_context inference (preflight will report): %s", pid, exc)
         if not loaded_for_ctx:
             try:
                 from osiris_bench.packs.registry import resolve_role_spec
@@ -424,11 +494,13 @@ class OsirisPipeline:
                 config_profile_id=config_profile_id,
                 config_profile_sha256=config_profile_sha256,
                 nudge_policy=nudge_policy,
-                nudge_retries=0 if nudge_retries is None else int(nudge_retries),
+                nudge_retries=nudge_retries,
                 runtime_contract=runtime_contract,
                 model_limitations=model_limitations,
                 allow_setting_skew=allow_setting_skew,
                 promotion_eligible=promotion_eligible,
+                turn1_fingerprint=turn1_fingerprint,
+                loaded_packs=loaded_for_ctx or None,
             )
         )
         return dossier, resolved_full
@@ -528,12 +600,46 @@ class OsirisPipeline:
         model_limitations: dict[str, Any] | None = None,
         allow_setting_skew: bool = False,
         promotion_eligible: bool = False,
+        turn1_fingerprint: str | None = None,
+        turn1_cache: dict[tuple[str, str, int], dict[str, Any]] | None = None,
+        preloaded_packs: list[dict[str, Any]] | None = None,
+        runtime_obs_cache: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run full preflight -> execution -> grading -> postflight -> receipt -> index flow."""
         effective_opts = dict(adapter_options or {})
         if layer_preset is not None and "layer_preset" not in effective_opts:
             effective_opts["layer_preset"] = layer_preset
-        dossier, resolved_meta = self._preflight_with_resolved(
+        rt = adapter or self._build_adapter(
+            runtime_id=runtime_id,
+            base_url=base_url,
+            model_id=model_id,
+            api_key=api_key,
+            api_key_env=api_key_env,
+            adapter_options=effective_opts,
+        )
+        runtime_obs: dict[str, Any]
+        if isinstance(runtime_obs_cache, dict) and runtime_obs_cache:
+            runtime_obs = dict(runtime_obs_cache)
+        else:
+            try:
+                runtime_obs = rt.observe_runtime_config() or {}
+            except Exception as exc:
+                logger.debug("observe_runtime_config failed for %r: %s", runtime_id, exc)
+                runtime_obs = {}
+
+        shared_packs: list[dict[str, Any]] | None = list(preloaded_packs) if preloaded_packs else None
+        if shared_packs is None and probe_pack_ids:
+            loaded_tmp: list[dict[str, Any]] = []
+            for pid in probe_pack_ids:
+                try:
+                    loaded_tmp.append(load_probe_pack(pid))
+                except (FileNotFoundError, ValueError, OSError):
+                    loaded_tmp = []
+                    break
+            if loaded_tmp:
+                shared_packs = loaded_tmp
+
+        pf_kwargs = self._build_preflight_kwargs(
             model_id=model_id,
             runtime_id=runtime_id,
             role_id=role_id,
@@ -545,7 +651,7 @@ class OsirisPipeline:
             repetitions=repetitions,
             hardware=hardware,
             api_key_env=api_key_env,
-            adapter=adapter,
+            adapter=rt,
             api_key=api_key,
             adapter_options=effective_opts,
             eval_layer=eval_layer,
@@ -557,25 +663,20 @@ class OsirisPipeline:
             config_profile_sha256=config_profile_sha256,
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
+            runtime_obs_override=runtime_obs or None,
             runtime_contract=runtime_contract,
             model_limitations=model_limitations,
             allow_setting_skew=allow_setting_skew,
             promotion_eligible=promotion_eligible,
+            turn1_fingerprint=turn1_fingerprint,
+            loaded_packs=shared_packs,
         )
+        dossier, resolved_meta = self._preflight_with_resolved(**pf_kwargs)
         if dossier.get("status") != "PASS":
             return {"ok": False, "stage": "preflight", "dossier": dossier, "resolved_config": resolved_meta}
 
-        rt = adapter or self._build_adapter(
-            runtime_id=runtime_id,
-            base_url=base_url,
-            model_id=model_id,
-            api_key=api_key,
-            api_key_env=api_key_env,
-            adapter_options=effective_opts,
-        )
-        runtime_obs = rt.observe_runtime_config() or {}
         pack_refs = list(probe_pack_ids) if probe_pack_ids else list(dossier["probe_pack_ids"])
-        raw_packs = [load_probe_pack(pid) for pid in pack_refs]
+        raw_packs = shared_packs if shared_packs is not None else [load_probe_pack(pid) for pid in pack_refs]
         packs, skipped_duplicate_probes = _deduplicate_pack_probes(raw_packs)
         if skipped_duplicate_probes:
             logger.info(
@@ -610,6 +711,7 @@ class OsirisPipeline:
                     model_max_output_tokens=model_max_output_tokens,
                 )
                 if w_cerr is not None:
+                    logger.warning("Skipping warmup %d for probe %s: %s", w_idx, w_probe.get("probe_id"), w_cerr)
                     continue
                 w_res = _call_adapter_execute(
                     rt,
@@ -652,7 +754,6 @@ class OsirisPipeline:
                         ctx_per_slot=ctx_per_slot,
                         model_max_output_tokens=model_max_output_tokens,
                     )
-                    max_tokens_floored = bool(ceiling_meta["max_tokens_floored"])
                     if ceiling_error is not None:
                         eff_ctx = ((dossier.get("target") or {}).get("eval_context") or {})
                         probe_results.append(
@@ -700,7 +801,15 @@ class OsirisPipeline:
                     else:
                         schema_mode = "prompt_only"
                     if isinstance(probe.get("tool_loop"), dict):
-                        loop_out = run_tool_loop(rt, probe, base_payload=payload)
+                        def _exec_loop(req_p: dict[str, Any]) -> Any:
+                            return _call_adapter_execute(
+                                rt,
+                                req_p,
+                                turn_wall_timeout_s=eff_turn_wall_s,
+                                stream_idle_timeout_s=eff_stream_idle_s,
+                            )
+
+                        loop_out = run_tool_loop(rt, probe, base_payload=payload, execute_fn=_exec_loop)
                         if loop_out.error:
                             first_ok, rec_ok, detail = False, False, f"runtime_error:{loop_out.error}"
                         else:
@@ -775,22 +884,39 @@ class OsirisPipeline:
                             }
                         )
                         continue
-                    res = _call_adapter_execute(
-                        rt,
-                        payload,
-                        turn_wall_timeout_s=eff_turn_wall_s,
-                        stream_idle_timeout_s=eff_stream_idle_s,
-                    )
-                    first_error = res.error
-                    if res.error:
-                        first_ok, first_detail = False, f"runtime_error:{res.error}"
+                    t1_key = (str(pack["pack_id"]), str(probe["probe_id"]), int(rep_idx))
+                    cached_t1 = turn1_cache.get(t1_key) if isinstance(turn1_cache, dict) else None
+                    if cached_t1 is not None:
+                        res = cached_t1["res"]
+                        first_error = cached_t1["first_error"]
+                        first_ok = cached_t1["first_ok"]
+                        first_detail = cached_t1["first_detail"]
+                        turn1_reused = True
                     else:
-                        first_ok, first_detail = grade_probe(
-                            grader=str(probe["grader"]),
-                            rubric=dict(probe["rubric"]),
-                            content=res.content,
-                            tool_calls=res.tool_calls,
+                        res = _call_adapter_execute(
+                            rt,
+                            payload,
+                            turn_wall_timeout_s=eff_turn_wall_s,
+                            stream_idle_timeout_s=eff_stream_idle_s,
                         )
+                        first_error = res.error
+                        if res.error:
+                            first_ok, first_detail = False, f"runtime_error:{res.error}"
+                        else:
+                            first_ok, first_detail = grade_probe(
+                                grader=str(probe["grader"]),
+                                rubric=dict(probe["rubric"]),
+                                content=res.content,
+                                tool_calls=res.tool_calls,
+                            )
+                        turn1_reused = False
+                        if isinstance(turn1_cache, dict):
+                            turn1_cache[t1_key] = {
+                                "res": res,
+                                "first_error": first_error,
+                                "first_ok": first_ok,
+                                "first_detail": first_detail,
+                            }
                     rec_ok = first_ok
                     detail = first_detail
                     turn1_ms = float(res.total_ms or 0.0)
@@ -905,6 +1031,9 @@ class OsirisPipeline:
                                 break
                             detail = f"nudge_exhausted_{retry_idx}: {r_detail} (turn1={first_detail})"
                     meta["turn1_ms"] = round(turn1_ms, 2)
+                    meta["turn1_reused"] = turn1_reused
+                    if turn1_fingerprint:
+                        meta["turn1_fingerprint"] = turn1_fingerprint
                     meta["turn1_prompt_tokens"] = turn1_prompt_tokens
                     meta["turn1_completion_tokens"] = turn1_completion_tokens
                     meta["turn1_finish_reason"] = turn1_finish_reason
@@ -976,32 +1105,9 @@ class OsirisPipeline:
             for v in (resolved_meta.get("provenance") or {}).values()
         )
         if not had_runtime_declared and extract_runtime_declared_settings(runtime_obs):
-            refreshed_dossier, refreshed_meta = self._preflight_with_resolved(
-                model_id=model_id,
-                runtime_id=runtime_id,
-                role_id=role_id,
-                mode=mode,
-                base_url=base_url,
-                overrides=overrides,
-                probe_pack_ids=probe_pack_ids,
-                warmups=warmups,
-                repetitions=repetitions,
-                hardware=hardware,
-                api_key_env=api_key_env,
-                adapter=rt,
-                api_key=api_key,
-                adapter_options=effective_opts,
-                eval_layer=eval_layer,
-                tool_surface=tool_surface,
-                tool_protocol=tool_protocol,
-                harness_id=harness_id,
-                layer_preset=layer_preset,
-                config_profile_id=config_profile_id,
-                config_profile_sha256=config_profile_sha256,
-                nudge_policy=nudge_policy,
-                nudge_retries=nudge_retries,
-                runtime_obs_override=runtime_obs,
-            )
+            refresh_kwargs = dict(pf_kwargs)
+            refresh_kwargs["runtime_obs_override"] = runtime_obs
+            refreshed_dossier, refreshed_meta = self._preflight_with_resolved(**refresh_kwargs)
             if refreshed_dossier.get("status") == "PASS":
                 dossier = refreshed_dossier
                 resolved_meta = refreshed_meta
@@ -1028,11 +1134,17 @@ class OsirisPipeline:
         if measured_hsha:
             measured_eval_ctx["harness_config_sha256"] = measured_hsha
 
+        teardown_info: dict[str, Any] | None = (
+            {"status": "NOT_APPLICABLE", "reason": "stateless_remote_endpoint"}
+            if mode == "remote"
+            else None
+        )
         verdict = verify_postflight(
             dossier=dossier,
             probe_results=probe_results,
             runtime_obs=runtime_obs,
             telemetry={},
+            teardown=teardown_info,
         )
         remediation = propose_remediation(
             settings=dossier["target"]["settings"],
@@ -1097,14 +1209,21 @@ class OsirisPipeline:
         prefix = run_prefix or f"abl-{utc_stamp()}-{safe_id(model_id)[:24]}"
         run_summaries: list[dict[str, Any]] = []
         indexed_records: list[dict[str, Any]] = []
+        turn1_caches: dict[str, dict[tuple[str, str, int], dict[str, Any]]] = {}
+        shared_packs: list[dict[str, Any]] | None = None
+        if probe_pack_ids:
+            try:
+                shared_packs = [load_probe_pack(pid) for pid in probe_pack_ids]
+            except (FileNotFoundError, ValueError, OSError):
+                shared_packs = None
 
         for idx, cond in enumerate(conditions):
             label = safe_id(str(cond.get("label") or f"c{idx}"))
             cond_runtime = str(cond.get("runtime_id") or runtime_id)
             cond_mode = str(cond.get("mode") or mode)
+            cond_base_url = str(cond.get("base_url") or base_url)
             cond_opts = dict(cond.get("adapter_options") or {})
-            if cond.get("layer_preset") is not None:
-                cond_opts["layer_preset"] = cond["layer_preset"]
+            cond_preset = cond.get("layer_preset") if cond.get("layer_preset") is not None else cond_opts.get("layer_preset")
             merged_overrides = {**(overrides or {}), **(cond.get("overrides") or {})} or None
             cond_nudge_retries = int(cond["nudge_retries"]) if cond.get("nudge_retries") is not None else None
             cond_profile_id = str(cond.get("config_profile_id") or label).strip() or label
@@ -1114,13 +1233,34 @@ class OsirisPipeline:
                     "tool_surface": cond.get("tool_surface"),
                     "tool_protocol": cond.get("tool_protocol"),
                     "harness_id": cond.get("harness_id"),
-                    "layer_preset": cond.get("layer_preset"),
+                    "layer_preset": cond_preset,
                     "nudge_policy": cond.get("nudge_policy"),
                     "nudge_retries_max": cond_nudge_retries or 0,
                     "overrides": merged_overrides or {},
                     "adapter_options": cond_opts,
                 }
             )
+            turn1_fp = compute_turn1_fingerprint(
+                {
+                    "model_id": model_id,
+                    "runtime_id": cond_runtime,
+                    "mode": cond_mode,
+                    "base_url": cond_base_url,
+                    "eval_layer": cond.get("eval_layer"),
+                    "tool_surface": cond.get("tool_surface"),
+                    "tool_protocol": cond.get("tool_protocol"),
+                    "harness_id": cond.get("harness_id"),
+                    "layer_preset": cond_preset,
+                    "overrides": merged_overrides or {},
+                    "adapter_options": cond_opts,
+                    "enforce_schema": enforce_schema,
+                    "probe_pack_ids": probe_pack_ids,
+                }
+            )
+            t1_cache_hit = turn1_fp in turn1_caches
+            t1_cache = turn1_caches.setdefault(turn1_fp, {})
+            # Skip redundant warmups when reusing an already-executed Turn 1 cache in the same ablation.
+            eff_warmups = 0 if (t1_cache_hit and t1_cache) else warmups
             cond_adapter = adapter_factory(cond) if callable(adapter_factory) else cond.get("adapter")
             rid = f"{prefix}-{idx}-{label}"
             res = self.run(
@@ -1128,12 +1268,12 @@ class OsirisPipeline:
                 runtime_id=cond_runtime,
                 role_id=role_id,
                 mode=cond_mode,
-                base_url=str(cond.get("base_url") or base_url),
+                base_url=cond_base_url,
                 api_key=api_key,
                 api_key_env=api_key_env,
                 overrides=merged_overrides,
                 probe_pack_ids=probe_pack_ids,
-                warmups=warmups,
+                warmups=eff_warmups,
                 repetitions=repetitions,
                 hardware=hardware,
                 adapter=cond_adapter,
@@ -1143,7 +1283,7 @@ class OsirisPipeline:
                 tool_surface=cond.get("tool_surface"),
                 tool_protocol=cond.get("tool_protocol"),
                 harness_id=cond.get("harness_id"),
-                layer_preset=cond.get("layer_preset"),
+                layer_preset=cond_preset,
                 config_profile_id=cond_profile_id,
                 config_profile_sha256=cond_profile_sha,
                 nudge_policy=cond.get("nudge_policy"),
@@ -1153,6 +1293,9 @@ class OsirisPipeline:
                 model_limitations=model_limitations,
                 allow_setting_skew=allow_setting_skew,
                 promotion_eligible=promotion_eligible,
+                turn1_fingerprint=turn1_fp,
+                turn1_cache=t1_cache,
+                preloaded_packs=shared_packs,
             )
             run_summaries.append(
                 {
@@ -1160,6 +1303,8 @@ class OsirisPipeline:
                     "stage": cond.get("stage"),
                     "config_profile_id": cond_profile_id,
                     "config_profile_sha256": cond_profile_sha,
+                    "turn1_fingerprint": turn1_fp,
+                    "turn1_reused": bool(t1_cache_hit and t1_cache),
                     "run_id": rid,
                     "ok": bool(res.get("ok")),
                     "verdict": (res.get("verdict") or {}).get("verdict") if isinstance(res.get("verdict"), dict) else None,
@@ -1170,11 +1315,15 @@ class OsirisPipeline:
             if res.get("stage") != "preflight":
                 found = [r for r in self.index_store.list_runs() if r.get("run_id") == rid]
                 if found:
-                    indexed_records.append(found[0])
+                    rec = found[0]
+                    rec.setdefault("turn1_fingerprint", turn1_fp)
+                    indexed_records.append(rec)
                 else:
-                    indexed_records.append({"run_id": rid, "samples": []})
+                    indexed_records.append(
+                        {"run_id": rid, "verdict": (res.get("verdict") or {}).get("verdict"), "turn1_fingerprint": turn1_fp, "samples": []}
+                    )
             else:
-                indexed_records.append({"run_id": rid, "samples": []})
+                indexed_records.append({"run_id": rid, "verdict": "BLOCKED", "turn1_fingerprint": turn1_fp, "samples": []})
 
         baseline_rec = indexed_records[0]
         comparisons = [

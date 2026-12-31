@@ -277,7 +277,6 @@ def _extract_pathology_metrics(
             or stop_reason in {"turn_timeout", "stream_stall"}
             or str(md.get("status") or "").strip().lower() == "timeout"
             or str(sr.get("finish_reason") or "").strip().lower() in {"timeout", "turn_timeout", "stream_stall"}
-            or "timeout" in str(sr.get("detail") or "").lower()
             or "timeout" in str(nr.get("error") or "").lower()
             or "stream_stall" in str(nr.get("error") or "").lower()
         )
@@ -431,6 +430,11 @@ class IndexStore:
                     nudge_ms_total REAL,
                     nudge_cost_usd_total REAL,
                     resolved_sla_eligible INTEGER,
+                    recovery_active INTEGER,
+                    out_of_envelope INTEGER NOT NULL DEFAULT 0,
+                    setting_skew_json TEXT NOT NULL DEFAULT '[]',
+                    turn1_fingerprint TEXT,
+                    failed_turn_timeout_count INTEGER,
                     ttc_ms_mean REAL,
                     ttc_ms_p50 REAL,
                     ttc_ms_p90 REAL,
@@ -503,6 +507,11 @@ class IndexStore:
                 "nudge_ms_total": "REAL",
                 "nudge_cost_usd_total": "REAL",
                 "resolved_sla_eligible": "INTEGER",
+                "recovery_active": "INTEGER",
+                "out_of_envelope": "INTEGER NOT NULL DEFAULT 0",
+                "setting_skew_json": "TEXT NOT NULL DEFAULT '[]'",
+                "turn1_fingerprint": "TEXT",
+                "failed_turn_timeout_count": "INTEGER",
                 "ttc_ms_mean": "REAL",
                 "ttc_ms_p50": "REAL",
                 "ttc_ms_p90": "REAL",
@@ -537,9 +546,9 @@ class IndexStore:
 
         target = dossier.get("target") or {}
         eval_ctx = (
-            target.get("eval_context")
-            if isinstance(target.get("eval_context"), dict)
-            else (campaign.get("eval_context") if isinstance(campaign.get("eval_context"), dict) else {})
+            campaign.get("eval_context")
+            if isinstance(campaign.get("eval_context"), dict) and campaign.get("eval_context")
+            else (target.get("eval_context") if isinstance(target.get("eval_context"), dict) else {})
         )
         runtime_obs_sum = campaign.get("runtime_obs_summary") if isinstance(campaign.get("runtime_obs_summary"), dict) else {}
         harness_meta = runtime_obs_sum.get("harness_meta") if isinstance(runtime_obs_sum.get("harness_meta"), dict) else {}
@@ -772,6 +781,17 @@ class IndexStore:
                 if verdict.get("resolved_sla_eligible") is None
                 else int(bool(verdict.get("resolved_sla_eligible")))
             ),
+            "recovery_active": (
+                None
+                if verdict.get("recovery_active") is None
+                else int(bool(verdict.get("recovery_active")))
+            ),
+            "out_of_envelope": 1 if (verdict.get("out_of_envelope") or dossier.get("out_of_envelope")) else 0,
+            "setting_skew_json": json.dumps(
+                list(verdict.get("setting_skew") if verdict.get("setting_skew") is not None else (dossier.get("setting_skew") or []))
+            ),
+            "turn1_fingerprint": verdict.get("turn1_fingerprint") or eval_ctx.get("turn1_fingerprint"),
+            "failed_turn_timeout_count": verdict.get("failed_turn_timeout_count"),
             "ttc_ms_mean": verdict.get("ttc_ms_mean"),
             "ttc_ms_p50": verdict.get("ttc_ms_p50"),
             "ttc_ms_p90": verdict.get("ttc_ms_p90"),
@@ -823,6 +843,7 @@ class IndexStore:
                     layer_preset, config_profile_id, config_profile_sha256, harness_lift, resolved_accuracy, nudge_lift, tool_loop_recovered_count, tool_loop_lift, avg_turns_to_pass,
                     mean_nudges, nudge_triggered_count, nudge_recovered_count, nudge_skipped_count,
                     nudge_tokens_total, nudge_ms_total, nudge_cost_usd_total, resolved_sla_eligible,
+                    recovery_active, out_of_envelope, setting_skew_json, turn1_fingerprint, failed_turn_timeout_count,
                     ttc_ms_mean, ttc_ms_p50, ttc_ms_p90, tokens_per_solved_task, mean_tokens_all_tasks, nudge_tokens_per_recovered,
                     nudge_policy, nudge_retries_max,
                     model_family, arch_class, quant_recipe, quant_tier_bits, fit_regime_hint,
@@ -841,6 +862,7 @@ class IndexStore:
                     :layer_preset, :config_profile_id, :config_profile_sha256, :harness_lift, :resolved_accuracy, :nudge_lift, :tool_loop_recovered_count, :tool_loop_lift, :avg_turns_to_pass,
                     :mean_nudges, :nudge_triggered_count, :nudge_recovered_count, :nudge_skipped_count,
                     :nudge_tokens_total, :nudge_ms_total, :nudge_cost_usd_total, :resolved_sla_eligible,
+                    :recovery_active, :out_of_envelope, :setting_skew_json, :turn1_fingerprint, :failed_turn_timeout_count,
                     :ttc_ms_mean, :ttc_ms_p50, :ttc_ms_p90, :tokens_per_solved_task, :mean_tokens_all_tasks, :nudge_tokens_per_recovered,
                     :nudge_policy, :nudge_retries_max,
                     :model_family, :arch_class, :quant_recipe, :quant_tier_bits, :fit_regime_hint,
@@ -900,6 +922,11 @@ class IndexStore:
                     nudge_ms_total=excluded.nudge_ms_total,
                     nudge_cost_usd_total=excluded.nudge_cost_usd_total,
                     resolved_sla_eligible=excluded.resolved_sla_eligible,
+                    recovery_active=excluded.recovery_active,
+                    out_of_envelope=excluded.out_of_envelope,
+                    setting_skew_json=excluded.setting_skew_json,
+                    turn1_fingerprint=excluded.turn1_fingerprint,
+                    failed_turn_timeout_count=excluded.failed_turn_timeout_count,
                     ttc_ms_mean=excluded.ttc_ms_mean,
                     ttc_ms_p50=excluded.ttc_ms_p50,
                     ttc_ms_p90=excluded.ttc_ms_p90,
@@ -949,18 +976,54 @@ class IndexStore:
         hardware_signature: str,
         role_id: str,
         settings_hash: str,
+        *,
+        eval_layer: str | None = None,
+        tool_surface: str | None = None,
+        tool_protocol: str | None = None,
+        harness_id: str | None = None,
+        harness_version: str | None = None,
+        layer_preset: str | None = None,
+        nudge_policy: str | None = None,
+        nudge_retries_max: int | None = None,
+        pack_set_hash: str | None = None,
+        config_profile_sha256: str | None = None,
     ) -> dict[str, Any] | None:
+        clauses = [
+            "model_id=?",
+            "runtime_id=?",
+            "hardware_signature=?",
+            "role_id=?",
+            "settings_hash=?",
+            "verdict='VERIFIED'",
+        ]
+        params: list[Any] = [model_id, runtime_id, hardware_signature, role_id, settings_hash]
+        for col, val in (
+            ("eval_layer", eval_layer),
+            ("tool_surface", tool_surface),
+            ("tool_protocol", tool_protocol),
+            ("harness_id", harness_id),
+            ("harness_version", harness_version),
+            ("layer_preset", layer_preset),
+            ("nudge_policy", nudge_policy),
+            ("pack_set_hash", pack_set_hash),
+            ("config_profile_sha256", config_profile_sha256),
+        ):
+            if val is not None:
+                clauses.append(f"{col}=?")
+                params.append(str(val))
+        if nudge_retries_max is not None:
+            clauses.append("nudge_retries_max=?")
+            params.append(int(nudge_retries_max))
         with self._connect() as con:
             r = con.execute(
-                """
+                f"""
                 SELECT run_id, run_dir, recorded_at, verdict, first_pass_accuracy, avg_decode_tps
                 FROM indexed_runs
-                WHERE model_id=? AND runtime_id=? AND hardware_signature=?
-                  AND role_id=? AND settings_hash=? AND verdict='VERIFIED'
+                WHERE {' AND '.join(clauses)}
                 ORDER BY recorded_at DESC
                 LIMIT 1
                 """,
-                (model_id, runtime_id, hardware_signature, role_id, settings_hash),
+                params,
             ).fetchone()
         return dict(r) if r else None
 
@@ -1009,7 +1072,11 @@ class IndexStore:
             item["memory_slices"] = json.loads(item.pop("memory_slices_json", "[]") or "[]")
             item["integrity_flags"] = json.loads(item.pop("integrity_flags_json", "[]") or "[]")
             item["warnings"] = json.loads(item.pop("warnings_json", "[]") or "[]")
+            item["setting_skew"] = json.loads(item.pop("setting_skew_json", "[]") or "[]")
+            item["out_of_envelope"] = bool(item.get("out_of_envelope"))
             item["promotion_eligible"] = bool(item["promotion_eligible"])
+            if item.get("recovery_active") is not None:
+                item["recovery_active"] = bool(item["recovery_active"])
             if item.get("resolved_sla_eligible") is not None:
                 item["resolved_sla_eligible"] = bool(item["resolved_sla_eligible"])
             if item.get("tps_sla_enforced") is not None:
@@ -1037,7 +1104,16 @@ class IndexStore:
         clauses = ["role_id = ?"]
         params: list[Any] = [role_id]
         if include_observed:
-            clauses.append("verdict IN ('VERIFIED', 'OBSERVED_UNVERIFIED_RUNTIME')")
+            clauses.extend(
+                [
+                    "verdict IN ('VERIFIED', 'OBSERVED_UNVERIFIED_RUNTIME')",
+                    "COALESCE(out_of_envelope, 0) = 0",
+                    "COALESCE(setting_skew_json, '[]') = '[]'",
+                    "COALESCE(failed_infra_count, 0) = 0",
+                    "COALESCE(integrity_flags_json, '[]') = '[]'",
+                    "COALESCE(nudge_retries_max, 0) = 0",
+                ]
+            )
         else:
             clauses.extend(["verdict = 'VERIFIED'", "promotion_eligible = 1"])
         if eval_layer and eval_layer != "any":
@@ -1070,8 +1146,12 @@ class IndexStore:
             d["memory_slices"] = json.loads(d.pop("memory_slices_json", "[]") or "[]")
             d["integrity_flags"] = json.loads(d.pop("integrity_flags_json", "[]") or "[]")
             d["warnings"] = json.loads(d.pop("warnings_json", "[]") or "[]")
+            d["setting_skew"] = json.loads(d.pop("setting_skew_json", "[]") or "[]")
+            d["out_of_envelope"] = bool(d.get("out_of_envelope"))
             d.pop("samples_json", None)
             d["promotion_eligible"] = bool(d["promotion_eligible"])
+            if d.get("recovery_active") is not None:
+                d["recovery_active"] = bool(d["recovery_active"])
             if d.get("tps_sla_enforced") is not None:
                 d["tps_sla_enforced"] = bool(d["tps_sla_enforced"])
             matches.append(d)
@@ -1134,15 +1214,18 @@ class IndexStore:
                 continue
             if profile_filter and cp_str != profile_filter:
                 continue
+            from osiris_bench.gates.postflight import is_excluded_outcome
+
             warm = [s for s in r.get("samples") or [] if s.get("phase") != "warmup"]
-            passed = sum(1 for s in warm if (s.get("scorer_receipt") or {}).get("first_pass_ok") is True)
+            eligible = [s for s in warm if not is_excluded_outcome(s)]
+            passed = sum(1 for s in eligible if (s.get("scorer_receipt") or {}).get("first_pass_ok") is True)
             recovered = sum(
                 1
-                for s in warm
+                for s in eligible
                 if (s.get("scorer_receipt") or {}).get("recovered_ok") is True
                 or (s.get("scorer_receipt") or {}).get("first_pass_ok") is True
             )
-            total = len(warm)
+            total = len(eligible)
             probe_count = int(r.get("probe_count") or 0)
             est_reps = round(total / probe_count, 2) if probe_count > 0 else 0.0
             ci = wilson_ci_95(passed, total)
