@@ -663,6 +663,7 @@ class OsirisPipeline:
             except Exception as exc:
                 logger.debug("observe_runtime_config failed for %r: %s", runtime_id, exc)
                 runtime_obs = {}
+        preflight_had_live_obs = _has_live_runtime_obs(runtime_obs)
 
         shared_packs: list[dict[str, Any]] | None = list(preloaded_packs) if preloaded_packs else None
         if shared_packs is None and probe_pack_ids:
@@ -1144,7 +1145,7 @@ class OsirisPipeline:
             isinstance(v, dict) and v.get("source") == "runtime_declared"
             for v in (resolved_meta.get("provenance") or {}).values()
         )
-        if not had_runtime_declared and extract_runtime_declared_settings(runtime_obs):
+        if (not had_runtime_declared or (not preflight_had_live_obs and _has_live_runtime_obs(runtime_obs))) and extract_runtime_declared_settings(runtime_obs):
             refresh_kwargs = dict(pf_kwargs)
             refresh_kwargs["runtime_obs_override"] = runtime_obs
             refreshed_dossier, refreshed_meta = self._preflight_with_resolved(**refresh_kwargs)

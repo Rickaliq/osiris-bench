@@ -214,6 +214,17 @@ def extract_runtime_declared_settings(runtime_obs: dict[str, Any] | None) -> dic
                 declared[key] = int(raw_val)
             except (TypeError, ValueError):
                 pass
+        elif key in ("ctx_size", "parallel"):
+            # Lazy-loading managed runtimes may expose catalog-declared ctx_size/parallel
+            # before engine startup without synthetic/live server_props or argv.
+            top_val = runtime_obs.get(key)
+            if top_val is not None and not isinstance(top_val, bool):
+                try:
+                    iv = int(top_val)
+                    if iv > 0:
+                        declared[key] = iv
+                except (TypeError, ValueError):
+                    pass
 
     # String KV cache flags
     for key, flags in (
@@ -421,7 +432,12 @@ class EffectiveConfigResolver:
         # user declarations remain strictly fail-closed in postflight conformance.
         runtime_declared = extract_runtime_declared_settings(runtime_obs)
         if runtime_declared:
-            rt_source = str((runtime_obs or {}).get("source") or (runtime_obs or {}).get("resolution_source") or "live").strip()
+            rt_source = str(
+                (runtime_obs or {}).get("source")
+                or (runtime_obs or {}).get("resolution_source")
+                or (runtime_obs or {}).get("ctx_per_slot_source")
+                or ("live" if ((runtime_obs or {}).get("server_props") or (runtime_obs or {}).get("argv")) else "declared")
+            ).strip()
             rt_hash = str((runtime_obs or {}).get("config_sha256") or "").strip()
             rt_reason = f"live managed runtime config (source={rt_source}" + (f", sha={rt_hash[:12]}" if rt_hash else "") + ")"
             drifted_from_verified: list[str] = []

@@ -67,6 +67,22 @@ def test_extract_runtime_declared_settings_parses_live_and_rejects_synthetic() -
     assert extract_runtime_declared_settings(synthetic) == {}
     assert extract_runtime_declared_settings({}) == {}
 
+    # Lazy-loading stopped runtime forwarding catalog-declared ctx_size/parallel
+    # without faking server_props/server_slots/argv.
+    stopped_catalog_obs = {
+        "state": "stopped",
+        "ready": False,
+        "ctx_size": 65536,
+        "parallel": 1,
+        "ctx_per_slot": 65536,
+        "ctx_per_slot_source": "catalog",
+    }
+    assert extract_runtime_declared_settings(stopped_catalog_obs) == {
+        "ctx_size": 65536,
+        "parallel": 1,
+    }
+    assert extract_runtime_declared_settings(dict(stopped_catalog_obs, source="synthetic")) == {}
+
 
 def test_resolver_runtime_declared_precedence_and_verified_drift_advisory() -> None:
     class _FakeStore:
