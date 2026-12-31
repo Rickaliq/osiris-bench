@@ -180,6 +180,18 @@ def _apply_output_ceiling(
     return out, meta, ceiling_error
 
 
+def _has_live_runtime_obs(obs: dict[str, Any] | None) -> bool:
+    if not isinstance(obs, dict):
+        return False
+    return bool(
+        obs.get("props")
+        or obs.get("server_props")
+        or obs.get("argv")
+        or obs.get("slots")
+        or obs.get("server_slots")
+    )
+
+
 def _call_adapter_execute(
     adapter: Any,
     payload: dict[str, Any],
@@ -767,6 +779,23 @@ class OsirisPipeline:
                         "error": w_res.error,
                     }
                 )
+            # Lazy-loading runtimes may only expose live n_ctx/slots/argv after warmup.
+            # Refresh before measured probes so prompt_exceeds_ctx_per_slot checks use live limits.
+            if not _has_live_runtime_obs(runtime_obs):
+                post_warm_obs = rt.observe_runtime_config() or {}
+                if _has_live_runtime_obs(post_warm_obs) or not runtime_obs:
+                    runtime_obs = post_warm_obs
+                    post_warm_declared = extract_runtime_declared_settings(runtime_obs)
+                    merged_settings = {
+                        **((dossier.get("target") or {}).get("settings") or {}),
+                        **post_warm_declared,
+                    }
+                    ctx_per_slot, model_max_output_tokens = _resolve_slot_and_output_limits(
+                        settings=merged_settings,
+                        runtime_obs=runtime_obs,
+                        model_limitations=model_limitations,
+                        model_id=model_id,
+                    )
 
         # Measured repetitions
         for rep_idx in range(1, max(1, repetitions) + 1):
@@ -1106,23 +1135,9 @@ class OsirisPipeline:
 
         # Re-observe after warmup/measured requests for lazy-loading runtimes
         # whose live config endpoints are unavailable before the first request.
-        has_live_obs = bool(
-            runtime_obs.get("props")
-            or runtime_obs.get("server_props")
-            or runtime_obs.get("argv")
-            or runtime_obs.get("slots")
-            or runtime_obs.get("server_slots")
-        )
-        if not has_live_obs:
+        if not _has_live_runtime_obs(runtime_obs):
             refreshed_obs = rt.observe_runtime_config() or {}
-            if (
-                refreshed_obs.get("props")
-                or refreshed_obs.get("server_props")
-                or refreshed_obs.get("argv")
-                or refreshed_obs.get("slots")
-                or refreshed_obs.get("server_slots")
-                or not runtime_obs
-            ):
+            if _has_live_runtime_obs(refreshed_obs) or not runtime_obs:
                 runtime_obs = refreshed_obs
 
         had_runtime_declared = any(

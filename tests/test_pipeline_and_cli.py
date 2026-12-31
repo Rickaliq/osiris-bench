@@ -568,3 +568,64 @@ def test_lazy_load_narrows_cuda_vram_on_dual_gpu(tmp_path: Path) -> None:
     assert res["resolved_config"]["hardware_signature"] == "nvidia-gtx-1070-8gb-cuda"
     vram_fit = res["resolved_config"]["vram_fit"]
     assert vram_fit["usable_vram_gib"] == 7.25
+
+
+def test_lazy_load_refreshes_ctx_per_slot_after_warmup(tmp_path: Path) -> None:
+    pipe = OsirisPipeline(runs_dir=tmp_path / "runs", index_db_path=tmp_path / "osiris.sqlite3")
+
+    class Lazy64kAdapter(FakeRuntimeAdapter):
+        supports_applied_config_probe = True
+
+        def __init__(self) -> None:
+            super().__init__(props=None)
+            self._loaded = False
+            self.calls = 0
+
+        def observe_runtime_config(self) -> dict[str, Any]:
+            if not self._loaded:
+                return {"state": "stopped", "props": None, "slots": None, "argv": None}
+            return {
+                "source": "live",
+                "server_props": {
+                    "n_ctx": 65536,
+                    "n_batch": 512,
+                    "n_ubatch": 512,
+                    "cache_type_k": "q8_0",
+                    "cache_type_v": "q8_0",
+                    "flash_attn": True,
+                },
+            }
+
+        def execute_request(self, payload: dict[str, Any], *, timeout_s: float | None = None) -> InferenceResult:
+            self._loaded = True
+            self.calls += 1
+            return InferenceResult(
+                content="ok",
+                finish_reason="stop",
+                prompt_tokens=10,
+                completion_tokens=2,
+                ttft_ms=5.0,
+                total_ms=10.0,
+                prefill_tps=100.0,
+                decode_tps=50.0,
+            )
+
+    adapter = Lazy64kAdapter()
+    res = pipe.run(
+        model_id="generic-dense-30b-IQ3_XXS",
+        runtime_id="llama_server",
+        role_id="router_triage",
+        probe_pack_ids=["long_context_8k_v2", "long_context_32k_v2", "tool_calling_v1"],
+        warmups=1,
+        repetitions=1,
+        mode="remote",
+        adapter=adapter,
+        run_id="run-lazy-64k-ctx",
+    )
+    assert res["verdict"]["failed_infra_count"] == 0
+    # Warmup loads 64K live ctx_size; needle_2hop_authority_32k must run rather than failing at 16K.
+    sample_dir = tmp_path / "runs" / "run-lazy-64k-ctx" / "quality-samples"
+    samples_32k = [json.loads(p.read_text(encoding="utf-8")) for p in sample_dir.glob("needle_2hop_authority_32k-*.json")]
+    assert len(samples_32k) == 1
+    assert samples_32k[0]["error"] is None
+    assert samples_32k[0]["metadata"]["ctx_per_slot"] == 65536
