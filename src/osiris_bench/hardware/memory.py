@@ -99,7 +99,7 @@ def read_gguf_header(path: Path | str) -> dict[str, Any]:
         for _ in range(kv_count):
             key = _read_string(fh)
             (vtype,) = struct.unpack("<I", fh.read(4))
-            val = _skip_or_read_value(fh, vtype, read_arrays=False)
+            val = _skip_or_read_value(fh, vtype, read_arrays=key.endswith(".sliding_window_pattern"))
             if val is not None:
                 metadata[key] = val
         # Scan tensor infos lightly to spot RAM-resident lookup tables.
@@ -135,14 +135,24 @@ def estimate_kv_gib(
     n_layers: int | None = None,
     n_kv_heads: int | None = None,
     head_dim: int | None = None,
+    sliding_window: int | None = None,
+    n_swa_layers: int | None = None,
+    n_full_layers: int | None = None,
 ) -> float:
-    """Estimate KV-cache VRAM in GiB using exact layer metadata when available or family priors."""
+    """Estimate KV-cache VRAM in GiB using exact layer/SWA metadata when available or family priors."""
     ctx = max(0, int(ctx_size))
     kb = KV_BYTES_PER_ELEM.get(str(cache_type_k or "f16").lower(), 1.0625)
     vb = KV_BYTES_PER_ELEM.get(str(cache_type_v or "f16").lower(), 1.0625)
     if n_layers and n_kv_heads and head_dim:
-        bytes_per_token = n_layers * n_kv_heads * head_dim * (kb + vb)
-        return round((bytes_per_token * ctx) / (1024**3), 3)
+        if sliding_window and sliding_window > 0 and n_swa_layers is not None:
+            swa_layers = max(0, int(n_swa_layers))
+            full_layers = max(0, int(n_full_layers)) if n_full_layers is not None else max(0, int(n_layers) - swa_layers)
+            swa_ctx = min(ctx, int(sliding_window))
+            layer_tokens = full_layers * ctx + swa_layers * swa_ctx
+        else:
+            layer_tokens = int(n_layers) * ctx
+        total_bytes = layer_tokens * int(n_kv_heads) * int(head_dim) * (kb + vb)
+        return round(total_bytes / (1024**3), 3)
     # Fallback heuristic scaled by model parameter count and attention multiplier.
     pb = max(0.5, float(params_b or 8.0))
     mult = ATTENTION_KV_MULTIPLIERS.get(str(attention_family or "gqa").lower(), 1.0)

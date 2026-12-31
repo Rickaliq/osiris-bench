@@ -477,12 +477,19 @@ class EffectiveConfigResolver:
         if est_weight is None and resolved_params is not None:
             bpw = q_bits or 4.85
             est_weight = round(resolved_params * bpw / 8.0, 2)
+        kv_geom = fam_spec.get("kv_geometry") if isinstance(fam_spec.get("kv_geometry"), dict) else {}
         kv_gib = estimate_kv_gib(
             ctx_size=int(settings.get("ctx_size") or 16384),
             params_b=resolved_params,
             attention_family=attn_family,
             cache_type_k=str(settings.get("cache_type_k") or "q8_0"),
             cache_type_v=str(settings.get("cache_type_v") or "q8_0"),
+            n_layers=kv_geom.get("n_layers"),
+            n_kv_heads=kv_geom.get("n_kv_heads"),
+            head_dim=kv_geom.get("head_dim"),
+            sliding_window=kv_geom.get("sliding_window"),
+            n_swa_layers=kv_geom.get("n_swa_layers"),
+            n_full_layers=kv_geom.get("n_full_layers"),
         )
         scratch_gib = estimate_compute_scratch_gib(
             batch_size=int(settings.get("batch_size") or 512),

@@ -723,7 +723,7 @@
             }
           }
         },
-        "max_tokens": 1536,
+        "max_tokens": 4096,
         "temperature": 0.0
       },
       "grader": "json_schema",

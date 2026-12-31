@@ -153,6 +153,24 @@ model_families:
     default_ctx_size: 32768
     recommended_batch_ubatch: [512, 512]
     max_parallel_slots: 2
+  muse_dense:
+    display_name: "Muse Glimmer Dense (SWA/GQA)"
+    aliases: ["muse-glimmer", "muse_glimmer", "muse"]
+    attention_family: gqa
+    sparsity_profile: dense
+    supports_thinking: false
+    thinking_modes: []
+    default_kv_policy: recommended_default
+    default_ctx_size: 65536
+    recommended_batch_ubatch: [512, 512]
+    kv_geometry:
+      n_layers: 52
+      n_kv_heads: 2
+      head_dim: 128
+      sliding_window: 2048
+      n_swa_layers: 39
+      n_full_layers: 13
+    notes: "Verified from Muse-Glimmer-1.5-30B-IQ3_XXS.gguf header: 52 layers (39 SWA@2048, 13 full), 2 KV heads, head_dim 128."
   default_dense:
     display_name: "Generic Dense Backbone"
     aliases: []
