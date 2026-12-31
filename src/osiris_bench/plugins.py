@@ -30,12 +30,17 @@ class RuntimeAdapterProtocol(Protocol):
 
 
 def _load_group(group: str) -> dict[str, Any]:
+    import logging
+
+    log = logging.getLogger(__name__)
     loaded: dict[str, Any] = {}
     for ep in entry_points(group=group):
         try:
             loaded[ep.name] = ep.load()
-        except Exception:
-            # Broken external plugin should not prevent core CLI from loading.
+        except Exception as exc:
+            # Broken external plugin should not prevent core CLI from loading,
+            # but never drop it silently.
+            log.warning("Failed to load Osiris plugin %s:%s: %s", group, ep.name, exc)
             continue
     return loaded
 

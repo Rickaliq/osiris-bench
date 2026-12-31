@@ -761,7 +761,14 @@ def verify_postflight(
     eval_ctx = target.get("eval_context") if isinstance(target.get("eval_context"), dict) else {}
     c1 = _check_telemetry_integrity(telemetry or {})
     adapter_fn = get_conformance_adapter(runtime_id)
-    c2 = adapter_fn(target.get("settings") or {}, runtime_obs or {})
+    conformance_settings = dict(target.get("settings") or {})
+    if eval_ctx.get("layer_preset") and "layer_preset" not in conformance_settings:
+        conformance_settings["layer_preset"] = eval_ctx["layer_preset"]
+    if eval_ctx.get("expected_layers_active") is not None and "expected_layers_active" not in conformance_settings:
+        conformance_settings["expected_layers_active"] = eval_ctx["expected_layers_active"]
+    if eval_ctx.get("layer_overrides_requested") and "layer_overrides_requested" not in conformance_settings:
+        conformance_settings["layer_overrides_requested"] = eval_ctx["layer_overrides_requested"]
+    c2 = adapter_fn(conformance_settings, runtime_obs or {})
     c3, fpa, rca = _check_first_pass_grading(role_spec, probe_results, eval_ctx=eval_ctx)
     c4 = _check_repetition_stability(role_spec, probe_results)
     c5 = _check_teardown_settle(teardown)
