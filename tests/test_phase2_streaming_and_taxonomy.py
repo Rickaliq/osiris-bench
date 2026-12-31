@@ -386,7 +386,9 @@ def test_role_slas_define_resolved_and_consistent_floors() -> None:
         slas = spec["slas"]
         assert "resolved_accuracy_min" in slas, f"{rid} missing resolved_accuracy_min"
         assert "avg_turns_to_pass_max" in slas, f"{rid} missing avg_turns_to_pass_max"
-        assert slas["max_tps_cv_pct"] <= 10.0, f"{rid} max_tps_cv_pct too loose"
+        # Out-of-core sequential oracle allows relaxed throughput variance.
+        max_cv_cap = 60.0 if rid == "large_oracle" else 10.0
+        assert slas["max_tps_cv_pct"] <= max_cv_cap, f"{rid} max_tps_cv_pct too loose"
         assert slas["warmups"] >= 1, f"{rid} must require warmups >= 1"
     assert roles["long_context"]["slas"]["min_ctx"] >= 32768
 

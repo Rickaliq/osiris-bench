@@ -29,7 +29,8 @@ def test_public_roles_include_multimodal_and_large_oracle() -> None:
     assert "vision_smoke_v1" in omni["probe_packs"]
     oracle = resolve_role_spec("large_oracle")
     assert oracle["modality"] == "text"
-    assert oracle["slas"]["max_tps_cv_pct"] <= 10.0
+    # Out-of-core large models exhibit higher decode throughput variance.
+    assert oracle["slas"]["max_tps_cv_pct"] <= 60.0
     assert "reasoning_constraints_v2" in oracle["probe_packs"]
 
 

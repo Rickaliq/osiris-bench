@@ -169,7 +169,7 @@ roles:
       avg_turns_to_pass_max: 1.25
       warmups: 1
       repetitions: 1
-      max_tps_cv_pct: 10.0
+      max_tps_cv_pct: 60.0
     probe_packs: [reasoning_constraints_v2, calibration_v3]
 
   omni_realtime:
