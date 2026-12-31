@@ -516,3 +516,55 @@ def test_lazy_load_reconciles_rocm_hardware_signature_and_q8_defaults(tmp_path: 
     assert res["resolved_config"]["settings"]["cache_type_v"] == "q8_0"
     assert res["resolved_config"]["settings"]["ubatch_size"] == 512
 
+
+def test_lazy_load_narrows_cuda_vram_on_dual_gpu(tmp_path: Path) -> None:
+    pipe = OsirisPipeline(runs_dir=tmp_path / "runs", index_db_path=tmp_path / "osiris.sqlite3")
+    dual_hw = {
+        "hardware_signature": "nvidia-gtx-1070-8gb-cuda+amd-0x73bf-16gb",
+        "primary_vram_gib": 16.0,
+        "gpus": [
+            {"id": "nvidia-gtx-1070-8gb-cuda", "vendor": "nvidia", "vram_total_gib": 8.0},
+            {"id": "amd-0x73bf-16gb", "vendor": "amd", "vram_total_gib": 16.0},
+        ],
+    }
+
+    class CudaLazyAdapter(FakeRuntimeAdapter):
+        supports_applied_config_probe = True
+
+        def __init__(self) -> None:
+            super().__init__(props=None)
+            self._loaded = False
+
+        def observe_runtime_config(self) -> dict[str, Any]:
+            if not self._loaded:
+                return {"state": "stopped", "props": None, "slots": None, "argv": None}
+            return {
+                "source": "live",
+                "device": "CUDA0",
+                "server_props": {
+                    "n_ctx": 16384,
+                    "n_batch": 512,
+                    "n_ubatch": 512,
+                    "cache_type_k": "q8_0",
+                    "cache_type_v": "q8_0",
+                    "flash_attn": True,
+                },
+            }
+
+        def execute_request(self, payload: dict[str, Any], *, timeout_s: float | None = None) -> InferenceResult:
+            self._loaded = True
+            return super().execute_request(payload, timeout_s=timeout_s)
+
+    res = pipe.run(
+        model_id="qwen3-4b-Q4_K_M",
+        runtime_id="llama_server",
+        role_id="router_triage",
+        mode="remote",
+        hardware=dual_hw,
+        adapter=CudaLazyAdapter(),
+        run_id="run-cuda-vram-narrow",
+    )
+    assert res["ok"] is True
+    assert res["resolved_config"]["hardware_signature"] == "nvidia-gtx-1070-8gb-cuda"
+    vram_fit = res["resolved_config"]["vram_fit"]
+    assert vram_fit["usable_vram_gib"] == 7.25

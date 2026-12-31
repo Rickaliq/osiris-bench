@@ -10,6 +10,7 @@ from osiris_bench.hardware.probe import (
     estimate_vram_fit,
     probe_amd_drm_gpus,
     reconcile_hardware_signature,
+    reconcile_hardware_target,
 )
 
 
@@ -49,6 +50,33 @@ def test_reconcile_hardware_signature_from_live_device() -> None:
         "gpus": [{"id": "amd-0x73bf-16gb", "vendor": "amd"}],
     }
     assert reconcile_hardware_signature(single_amd, {"source": "live", "device": "Vulkan1"}) == "amd-0x73bf-16gb-vulkan"
+
+
+def test_reconcile_hardware_target_narrows_vram_gib() -> None:
+    dual_hw = {
+        "hardware_signature": "nvidia-gtx-1070-8gb-cuda+amd-0x73bf-16gb",
+        "primary_vram_gib": 16.0,
+        "gpus": [
+            {"id": "nvidia-gtx-1070-8gb-cuda", "vendor": "nvidia", "vram_total_gib": 8.0},
+            {"id": "amd-0x73bf-16gb", "vendor": "amd", "vram_total_gib": 16.0},
+        ],
+    }
+    assert reconcile_hardware_target(dual_hw, {"source": "live", "device": "CUDA0"}) == (
+        "nvidia-gtx-1070-8gb-cuda",
+        8.0,
+    )
+    assert reconcile_hardware_target(dual_hw, {"source": "live", "device": "ROCm0"}) == (
+        "amd-0x73bf-16gb-rocm",
+        16.0,
+    )
+    assert reconcile_hardware_target(dual_hw, {"source": "live", "device": "Vulkan0"}) == (
+        dual_hw["hardware_signature"],
+        16.0,
+    )
+    assert reconcile_hardware_target(dual_hw, {"source": "synthetic", "device": "CUDA0"}) == (
+        dual_hw["hardware_signature"],
+        16.0,
+    )
 
 
 def test_detect_hardware_cpu_fallback(tmp_path: Path) -> None:

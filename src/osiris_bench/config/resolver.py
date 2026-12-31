@@ -25,7 +25,7 @@ from osiris_bench.hardware.memory import estimate_compute_scratch_gib, estimate_
 from osiris_bench.hardware.probe import (
     detect_hardware,
     estimate_vram_fit,
-    reconcile_hardware_signature,
+    reconcile_hardware_target,
 )
 
 PRIORS_PATH = Path(__file__).resolve().parent / "architecture_priors.yaml"
@@ -317,8 +317,7 @@ class EffectiveConfigResolver:
             hw_sig = "remote-openai-api"
             vram_gib = 0.0
         else:
-            hw_sig = reconcile_hardware_signature(hw, runtime_obs)
-            vram_gib = float(hw.get("primary_vram_gib") or 0.0)
+            hw_sig, vram_gib = reconcile_hardware_target(hw, runtime_obs)
 
         fam_id, fam_spec = infer_model_family(model_id, self.priors, architecture=architecture)
         resolved_params = parse_params_b(model_id, params_b)

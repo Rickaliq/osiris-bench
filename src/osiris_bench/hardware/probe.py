@@ -262,14 +262,15 @@ def _strip_backend_suffix(gpu_id: str) -> str:
     return re.sub(r"-(?:vulkan|rocm|hip|cuda|metal)$", "", str(gpu_id or "").strip())
 
 
-def reconcile_hardware_signature(
+def reconcile_hardware_target(
     hardware: dict[str, Any],
     runtime_obs: dict[str, Any] | None = None,
-) -> str:
-    """Reconcile host hardware_signature with a live, non-synthetic runtime device string."""
+) -> tuple[str, float]:
+    """Reconcile host hardware_signature and matched GPU VRAM GiB with live runtime device."""
     base_sig = str(hardware.get("hardware_signature") or "unknown")
+    base_vram = float(hardware.get("primary_vram_gib") or 0.0)
     if not isinstance(runtime_obs, dict) or not runtime_obs:
-        return base_sig
+        return base_sig, base_vram
     props = runtime_obs.get("server_props") if isinstance(runtime_obs.get("server_props"), dict) else {}
     source = str(
         runtime_obs.get("source")
@@ -278,15 +279,15 @@ def reconcile_hardware_signature(
         or ""
     ).strip().lower()
     if source == "synthetic" or props.get("synthetic") is True:
-        return base_sig
+        return base_sig, base_vram
     backend = _backend_from_device_name(str(runtime_obs.get("device") or ""))
     if not backend:
-        return base_sig
+        return base_sig, base_vram
     gpus = [g for g in (hardware.get("gpus") or []) if isinstance(g, dict) and g.get("id")]
     if not gpus:
         if backend in {"rocm", "cuda", "vulkan"} and "+" not in base_sig and not base_sig.startswith("cpu-"):
-            return f"{_strip_backend_suffix(base_sig)}-{backend}"
-        return base_sig
+            return f"{_strip_backend_suffix(base_sig)}-{backend}", base_vram
+        return base_sig, base_vram
     if backend == "rocm":
         matched = [g for g in gpus if str(g.get("vendor") or "").lower() == "amd"]
     elif backend == "cuda":
@@ -296,10 +297,21 @@ def reconcile_hardware_signature(
     elif backend == "vulkan":
         matched = gpus if len(gpus) == 1 else []
     else:
-        return base_sig
+        return base_sig, base_vram
     if len(matched) == 1:
-        return f"{_strip_backend_suffix(str(matched[0]['id']))}-{backend}"
-    return base_sig
+        matched_vram = matched[0].get("vram_total_gib")
+        vram_gib = float(matched_vram) if matched_vram is not None else base_vram
+        return f"{_strip_backend_suffix(str(matched[0]['id']))}-{backend}", vram_gib
+    return base_sig, base_vram
+
+
+def reconcile_hardware_signature(
+    hardware: dict[str, Any],
+    runtime_obs: dict[str, Any] | None = None,
+) -> str:
+    """Reconcile host hardware_signature with a live, non-synthetic runtime device string."""
+    sig, _ = reconcile_hardware_target(hardware, runtime_obs)
+    return sig
 
 
 def estimate_vram_fit(
