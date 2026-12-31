@@ -51,7 +51,7 @@ ORACLE_LEAK_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bref_pytest_failed\s*:\s*-?\d+\s*:\s*\S+", re.IGNORECASE),
     re.compile(r"\bpytest_failed\s*:\s*-?\d+\s*:\s*\S+", re.IGNORECASE),
     re.compile(r"\bmutants_survived\s*:\s*\d+/\d+\s*:\s*\S+", re.IGNORECASE),
-    re.compile(r"\banswer\s+is\b", re.IGNORECASE),
+    re.compile(r"\banswer\s+is\s+(?!(?:wrong|incorrect|mistaken)\b)", re.IGNORECASE),
     re.compile(r"\bcorrect\s+(?:value|answer)\s+(?:is|should\s+be)\b", re.IGNORECASE),
     re.compile(r"\bshould\s+be\s*['\"]?[^\s.,;)]+", re.IGNORECASE),
     re.compile(r"\bL4_oracle_leak\b", re.IGNORECASE),

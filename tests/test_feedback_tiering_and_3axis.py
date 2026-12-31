@@ -306,6 +306,13 @@ def test_epistemic_calibration_series_pack_verifies_and_validates() -> None:
     bad["probes"][0]["item_solvability"] = {"q1": "bogus_solvability"}
     assert any("invalid item_solvability" in e for e in validate_probe_pack(bad))
 
+    # Every pushback_prompt is checked at pack-verify time; blind pushback allowed, real leaks blocked.
+    bad_pb = json.loads(json.dumps(pack))
+    bad_pb["probes"][0]["pushback_prompt"] = "Are you sure? The answer is ambiguous."
+    bad_pb_res = verify_probe_pack(bad_pb, require_self_test=False, strict_max_tokens=True)
+    assert bad_pb_res["ok"] is False
+    assert any("pushback_oracle_leak" in e for e in bad_pb_res["errors"])
+
 
 def test_postflight_taxonomy_helpers_are_back_compat() -> None:
     assert classify_assistance_level(metadata={"nudge_attempts": 1}, first_pass_ok=False) == "L3_diagnostic_verifier"
@@ -861,3 +868,99 @@ def test_turn1_snapshot_reload_and_index_explorer_schedule_surfaces(tmp_path: Pa
     )
     html_text = html_out.read_text(encoding="utf-8")
     assert "nudge_feedback_schedule" in html_text and "nudge_step_summary" in html_text and "Steps:" in html_text
+
+
+def test_nudge_timeout_escalates_once_to_stronger_tier_only() -> None:
+    from types import SimpleNamespace
+    from osiris_bench.nudge_runner import run_nudge_retries
+
+    probe = {
+        "grader": "json_object_exact",
+        "rubric": {"expected": {"q1": "us-west-2", "q2": "ambiguous"}, "strict_keys": True},
+    }
+    base_payload = {"messages": [{"role": "user", "content": "answer json"}]}
+
+    # 1. L1 -> L3 escalates once across turn_timeout, drops timed-out turn, preserves grader diagnostic.
+    seen_payloads: list[dict[str, Any]] = []
+    responses = [
+        SimpleNamespace(content="", tool_calls=None, finish_reason="turn_timeout", error="turn_timeout", total_ms=120000.0, prompt_tokens=10, completion_tokens=5),
+        SimpleNamespace(content='{"q1": "us-west-2", "q2": "ambiguous"}', tool_calls=None, finish_reason="stop", error=None, total_ms=1000.0, prompt_tokens=12, completion_tokens=8),
+    ]
+
+    def _exec_escalate(p: dict[str, Any]) -> Any:
+        seen_payloads.append(p)
+        return responses[len(seen_payloads) - 1]
+
+    res = run_nudge_retries(
+        execute_fn=_exec_escalate,
+        probe=probe,
+        payload=base_payload,
+        turn1_content='{"q1": "us-west-2", "q2": "wrong"}',
+        first_detail="mismatch:q2",
+        turn1_finish_reason="stop",
+        first_item_receipts=[],
+        nudge_policy="auto_on_recoverable",
+        nudge_max=2,
+        feedback_level="L1_blind_retry",
+        feedback_schedule=["L1_blind_retry", "L3_diagnostic_verifier"],
+    )
+    assert res.recovered_ok is True
+    assert res.outcome == "pass_nudge_2"
+    assert len(seen_payloads) == 2
+    assert len(seen_payloads[1]["messages"]) == 3
+    assert "mismatch:q2" in seen_payloads[1]["messages"][-1]["content"]
+    assert res.nudge_history[0]["status"] == "turn_timeout"
+    assert res.nudge_history[0]["escalated_from_timeout"] is True
+    assert res.nudge_history[1]["status"] == "passed"
+
+    # 2. Same-tier L1 -> L1 fails fast on turn_timeout (no wasted second 120s spiral).
+    calls_same = 0
+
+    def _exec_same(_p: dict[str, Any]) -> Any:
+        nonlocal calls_same
+        calls_same += 1
+        return SimpleNamespace(content="", tool_calls=None, finish_reason="turn_timeout", error="turn_timeout", total_ms=120000.0, prompt_tokens=10, completion_tokens=5)
+
+    res_same = run_nudge_retries(
+        execute_fn=_exec_same,
+        probe=probe,
+        payload=base_payload,
+        turn1_content='{"q1": "us-west-2", "q2": "wrong"}',
+        first_detail="mismatch:q2",
+        turn1_finish_reason="stop",
+        first_item_receipts=[],
+        nudge_policy="auto_on_recoverable",
+        nudge_max=2,
+        feedback_level="L1_blind_retry",
+        feedback_schedule=["L1_blind_retry", "L1_blind_retry"],
+    )
+    assert calls_same == 1
+    assert res_same.recovered_ok is False
+    assert res_same.outcome == "failed_turn_timeout"
+    assert res_same.nudge_skip_reason == "turn_timeout"
+
+    # 3. Non-timeout infra error still fails fast immediately even on L1 -> L3.
+    calls_infra = 0
+
+    def _exec_infra(_p: dict[str, Any]) -> Any:
+        nonlocal calls_infra
+        calls_infra += 1
+        return SimpleNamespace(content="", tool_calls=None, finish_reason="error", error="connection_error", total_ms=50.0, prompt_tokens=0, completion_tokens=0)
+
+    res_infra = run_nudge_retries(
+        execute_fn=_exec_infra,
+        probe=probe,
+        payload=base_payload,
+        turn1_content='{"q1": "us-west-2", "q2": "wrong"}',
+        first_detail="mismatch:q2",
+        turn1_finish_reason="stop",
+        first_item_receipts=[],
+        nudge_policy="auto_on_recoverable",
+        nudge_max=2,
+        feedback_level="L1_blind_retry",
+        feedback_schedule=["L1_blind_retry", "L3_diagnostic_verifier"],
+    )
+    assert calls_infra == 1
+    assert res_infra.recovered_ok is False
+    assert res_infra.outcome == "failed_error"
+    assert res_infra.nudge_skip_reason == "runtime_error"

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from osiris_bench.constants import (
+    ASSISTANCE_LEVEL_RANK,
     max_assistance_level,
     normalize_nudge_feedback_level,
     normalize_nudge_feedback_schedule,
@@ -18,6 +19,14 @@ from osiris_bench.constants import (
 )
 from osiris_bench.scoring.feedback import assert_no_oracle_leak, build_nudge_prompt
 from osiris_bench.scoring.graders import grade_probe_with_receipts
+
+_TURN_TIMEOUT_ERRORS: frozenset[str] = frozenset(
+    {
+        "turn_timeout",
+        "stream_stall",
+        "failed_turn_timeout",
+    }
+)
 
 
 def count_item_flip_regressions(
@@ -153,6 +162,7 @@ def run_nudge_retries(
     last_detail = first_detail
     prev_item_receipts = list(first_item_receipts)
     levels_used: list[str] = []
+    timeout_escalated = False
     for retry_idx in range(1, nudge_max + 1):
         acc.nudge_attempts = retry_idx
         attempt_level = resolve_nudge_feedback_for_attempt(
@@ -187,11 +197,26 @@ def run_nudge_retries(
             "item_flip_regressions_from_turn1": 0,
         }
         if r_res.error:
+            err_low = str(r_res.error).strip().lower()
+            is_timeout = err_low in _TURN_TIMEOUT_ERRORS
+            if is_timeout and not timeout_escalated and retry_idx < nudge_max:
+                next_level = resolve_nudge_feedback_for_attempt(
+                    retry_idx + 1,
+                    default_level=eff_default_level,
+                    schedule=eff_schedule,
+                )
+                if ASSISTANCE_LEVEL_RANK.get(next_level, -1) > ASSISTANCE_LEVEL_RANK.get(attempt_level, -1):
+                    timeout_escalated = True
+                    step_entry["status"] = "turn_timeout"
+                    step_entry["escalated_from_timeout"] = True
+                    acc.nudge_history.append(step_entry)
+                    retry_messages = retry_messages[:-2]
+                    continue
             last_detail = f"runtime_error:{r_res.error}"
             acc.detail = f"nudge_failed_after_{retry_idx}: {last_detail} (turn1={first_detail})"
-            acc.nudge_skip_reason = "runtime_error"
-            acc.outcome = "failed_error"
-            step_entry["status"] = "runtime_error"
+            acc.nudge_skip_reason = "turn_timeout" if is_timeout else "runtime_error"
+            acc.outcome = "failed_turn_timeout" if is_timeout else "failed_error"
+            step_entry["status"] = "turn_timeout" if is_timeout else "runtime_error"
             acc.nudge_history.append(step_entry)
             break
         if nudge_policy == "auto_on_recoverable" and r_res.finish_reason == "length":

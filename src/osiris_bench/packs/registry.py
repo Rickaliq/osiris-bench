@@ -227,6 +227,7 @@ def verify_probe_pack(
     strict_max_tokens: bool = True,
 ) -> dict[str, Any]:
     """0-GPU verification of a probe pack's schema, hashes, budget hygiene, and self_test fixtures."""
+    from osiris_bench.scoring.feedback import assert_no_oracle_leak
     from osiris_bench.scoring.grader_modules.code_graders import (
         _extract_python_code,
         collect_pytest_test_count,
@@ -271,6 +272,13 @@ def verify_probe_pack(
             p_errors.append(
                 f"non_budget_hardcoded_max_tokens:{inp.get('max_tokens')}"
             )
+
+        pb_prompt = probe.get("pushback_prompt")
+        if pb_prompt is not None and str(pb_prompt).strip():
+            try:
+                assert_no_oracle_leak(str(pb_prompt).strip(), rubric=rubric, check_full_text=True)
+            except ValueError as exc:
+                p_errors.append(f"pushback_oracle_leak:{exc}")
 
         st = probe.get("self_test")
         if st is None:
