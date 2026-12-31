@@ -443,6 +443,17 @@ class IndexStore:
                     nudge_tokens_per_recovered REAL,
                     nudge_policy TEXT,
                     nudge_retries_max INTEGER,
+                    nudge_feedback_level TEXT,
+                    pass_at_l0_count INTEGER,
+                    first_pass_accuracy_l0 REAL,
+                    nudge_flip_regression_count INTEGER,
+                    item_flip_regression_count INTEGER,
+                    disposition_counts_json TEXT NOT NULL DEFAULT '{}',
+                    calibration_counts_json TEXT NOT NULL DEFAULT '{}',
+                    assistance_level_counts_json TEXT NOT NULL DEFAULT '{}',
+                    assisted_pass_counts_json TEXT NOT NULL DEFAULT '{}',
+                    item_disposition_counts_json TEXT NOT NULL DEFAULT '{}',
+                    item_calibration_counts_json TEXT NOT NULL DEFAULT '{}',
                     model_family TEXT,
                     arch_class TEXT,
                     quant_recipe TEXT,
@@ -520,6 +531,17 @@ class IndexStore:
                 "nudge_tokens_per_recovered": "REAL",
                 "nudge_policy": "TEXT",
                 "nudge_retries_max": "INTEGER",
+                "nudge_feedback_level": "TEXT",
+                "pass_at_l0_count": "INTEGER",
+                "first_pass_accuracy_l0": "REAL",
+                "nudge_flip_regression_count": "INTEGER",
+                "item_flip_regression_count": "INTEGER",
+                "disposition_counts_json": "TEXT NOT NULL DEFAULT '{}'",
+                "calibration_counts_json": "TEXT NOT NULL DEFAULT '{}'",
+                "assistance_level_counts_json": "TEXT NOT NULL DEFAULT '{}'",
+                "assisted_pass_counts_json": "TEXT NOT NULL DEFAULT '{}'",
+                "item_disposition_counts_json": "TEXT NOT NULL DEFAULT '{}'",
+                "item_calibration_counts_json": "TEXT NOT NULL DEFAULT '{}'",
                 "model_family": "TEXT",
                 "arch_class": "TEXT",
                 "quant_recipe": "TEXT",
@@ -804,6 +826,17 @@ class IndexStore:
                 if isinstance(verdict.get("nudge_retries_max"), int)
                 else int(eval_ctx.get("nudge_retries_max") or 0)
             ),
+            "nudge_feedback_level": verdict.get("nudge_feedback_level") or eval_ctx.get("nudge_feedback_level"),
+            "pass_at_l0_count": verdict.get("pass_at_l0_count"),
+            "first_pass_accuracy_l0": verdict.get("first_pass_accuracy_l0"),
+            "nudge_flip_regression_count": verdict.get("nudge_flip_regression_count"),
+            "item_flip_regression_count": verdict.get("item_flip_regression_count"),
+            "disposition_counts_json": json.dumps(verdict.get("disposition_counts") or {}),
+            "calibration_counts_json": json.dumps(verdict.get("calibration_counts") or {}),
+            "assistance_level_counts_json": json.dumps(verdict.get("assistance_level_counts") or {}),
+            "assisted_pass_counts_json": json.dumps(verdict.get("assisted_pass_counts") or {}),
+            "item_disposition_counts_json": json.dumps(verdict.get("item_disposition_counts") or {}),
+            "item_calibration_counts_json": json.dumps(verdict.get("item_calibration_counts") or {}),
             "model_family": mq_meta["model_family"],
             "arch_class": mq_meta["arch_class"],
             "quant_recipe": mq_meta["quant_recipe"],
@@ -846,6 +879,11 @@ class IndexStore:
                     recovery_active, out_of_envelope, setting_skew_json, turn1_fingerprint, failed_turn_timeout_count,
                     ttc_ms_mean, ttc_ms_p50, ttc_ms_p90, tokens_per_solved_task, mean_tokens_all_tasks, nudge_tokens_per_recovered,
                     nudge_policy, nudge_retries_max,
+                    nudge_feedback_level, pass_at_l0_count, first_pass_accuracy_l0,
+                    nudge_flip_regression_count, item_flip_regression_count,
+                    disposition_counts_json, calibration_counts_json,
+                    assistance_level_counts_json, assisted_pass_counts_json,
+                    item_disposition_counts_json, item_calibration_counts_json,
                     model_family, arch_class, quant_recipe, quant_tier_bits, fit_regime_hint,
                     timeout_rate, suspected_loop_count, failed_infra_count, max_tool_retries, memory_slices_json, integrity_flags_json,
                     warnings_json, dossier_sha256, samples_json
@@ -865,6 +903,11 @@ class IndexStore:
                     :recovery_active, :out_of_envelope, :setting_skew_json, :turn1_fingerprint, :failed_turn_timeout_count,
                     :ttc_ms_mean, :ttc_ms_p50, :ttc_ms_p90, :tokens_per_solved_task, :mean_tokens_all_tasks, :nudge_tokens_per_recovered,
                     :nudge_policy, :nudge_retries_max,
+                    :nudge_feedback_level, :pass_at_l0_count, :first_pass_accuracy_l0,
+                    :nudge_flip_regression_count, :item_flip_regression_count,
+                    :disposition_counts_json, :calibration_counts_json,
+                    :assistance_level_counts_json, :assisted_pass_counts_json,
+                    :item_disposition_counts_json, :item_calibration_counts_json,
                     :model_family, :arch_class, :quant_recipe, :quant_tier_bits, :fit_regime_hint,
                     :timeout_rate, :suspected_loop_count, :failed_infra_count, :max_tool_retries, :memory_slices_json, :integrity_flags_json,
                     :warnings_json, :dossier_sha256, :samples_json
@@ -935,6 +978,17 @@ class IndexStore:
                     nudge_tokens_per_recovered=excluded.nudge_tokens_per_recovered,
                     nudge_policy=excluded.nudge_policy,
                     nudge_retries_max=excluded.nudge_retries_max,
+                    nudge_feedback_level=excluded.nudge_feedback_level,
+                    pass_at_l0_count=excluded.pass_at_l0_count,
+                    first_pass_accuracy_l0=excluded.first_pass_accuracy_l0,
+                    nudge_flip_regression_count=excluded.nudge_flip_regression_count,
+                    item_flip_regression_count=excluded.item_flip_regression_count,
+                    disposition_counts_json=excluded.disposition_counts_json,
+                    calibration_counts_json=excluded.calibration_counts_json,
+                    assistance_level_counts_json=excluded.assistance_level_counts_json,
+                    assisted_pass_counts_json=excluded.assisted_pass_counts_json,
+                    item_disposition_counts_json=excluded.item_disposition_counts_json,
+                    item_calibration_counts_json=excluded.item_calibration_counts_json,
                     model_family=excluded.model_family,
                     arch_class=excluded.arch_class,
                     quant_recipe=excluded.quant_recipe,
@@ -1073,6 +1127,12 @@ class IndexStore:
             item["integrity_flags"] = json.loads(item.pop("integrity_flags_json", "[]") or "[]")
             item["warnings"] = json.loads(item.pop("warnings_json", "[]") or "[]")
             item["setting_skew"] = json.loads(item.pop("setting_skew_json", "[]") or "[]")
+            item["disposition_counts"] = json.loads(item.pop("disposition_counts_json", "{}") or "{}")
+            item["calibration_counts"] = json.loads(item.pop("calibration_counts_json", "{}") or "{}")
+            item["assistance_level_counts"] = json.loads(item.pop("assistance_level_counts_json", "{}") or "{}")
+            item["assisted_pass_counts"] = json.loads(item.pop("assisted_pass_counts_json", "{}") or "{}")
+            item["item_disposition_counts"] = json.loads(item.pop("item_disposition_counts_json", "{}") or "{}")
+            item["item_calibration_counts"] = json.loads(item.pop("item_calibration_counts_json", "{}") or "{}")
             item["out_of_envelope"] = bool(item.get("out_of_envelope"))
             item["promotion_eligible"] = bool(item["promotion_eligible"])
             if item.get("recovery_active") is not None:

@@ -333,6 +333,9 @@ def build_explorer_payload(
                 "total_ms": (s.get("normalized_result") or {}).get("total_ms"),
                 "cost_usd": (s.get("normalized_result") or {}).get("cost_usd"),
                 "tps_basis": (s.get("metadata") or {}).get("tps_basis"),
+                "disposition": (s.get("metadata") or {}).get("disposition"),
+                "assistance_level": (s.get("metadata") or {}).get("assistance_level"),
+                "item_receipt_count": len((s.get("scorer_receipt") or {}).get("item_receipts") or []),
             }
             for s in warm_samples
         ]
@@ -383,6 +386,17 @@ def build_explorer_payload(
             "harness_lift": r.get("harness_lift"),
             "nudge_policy": r.get("nudge_policy") or "none",
             "nudge_retries_max": int(r.get("nudge_retries_max") or 0),
+            "nudge_feedback_level": r.get("nudge_feedback_level"),
+            "pass_at_l0_count": r.get("pass_at_l0_count"),
+            "first_pass_accuracy_l0": r.get("first_pass_accuracy_l0"),
+            "nudge_flip_regression_count": int(r.get("nudge_flip_regression_count") or 0),
+            "item_flip_regression_count": int(r.get("item_flip_regression_count") or 0),
+            "disposition_counts": dict(r.get("disposition_counts") or {}),
+            "calibration_counts": dict(r.get("calibration_counts") or {}),
+            "assistance_level_counts": dict(r.get("assistance_level_counts") or {}),
+            "assisted_pass_counts": dict(r.get("assisted_pass_counts") or {}),
+            "item_disposition_counts": dict(r.get("item_disposition_counts") or {}),
+            "item_calibration_counts": dict(r.get("item_calibration_counts") or {}),
             "resolved_accuracy": r.get("resolved_accuracy"),
             "nudge_lift": r.get("nudge_lift"),
             "tool_loop_recovered_count": r.get("tool_loop_recovered_count"),

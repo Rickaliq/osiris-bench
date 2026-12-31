@@ -376,6 +376,15 @@ function detailHtml(r, colspan = 11) {
       · Harness: <code>${esc(r.harness_version || "unversioned")}</code> · Nudge: <code>${esc(r.nudge_policy || "none")}:${esc(r.nudge_retries_max ?? 0)}</code>
       · Resolved: ${r.recovery_active === false ? "—" : `${fmtPct(r.resolved_accuracy)} (lift: ${r.nudge_lift != null ? fmtDelta(r.nudge_lift) : "—"}, mean nudges: ${r.mean_nudges != null ? fmtNum(r.mean_nudges, 3) : "—"}, avg turns: ${r.avg_turns_to_pass != null ? fmtNum(r.avg_turns_to_pass, 3) : "—"})`}
       · Nudge overhead: ${r.nudge_tokens_total != null ? Number(r.nudge_tokens_total).toLocaleString() + " tok" : "—"} / ${fmtDuration(r.nudge_ms_total)} · Skipped: ${r.nudge_skipped_count ?? "—"} · TTC mean/p50/p90: ${fmtDuration(r.ttc_ms_mean)} / ${fmtDuration(r.ttc_ms_p50)} / ${fmtDuration(r.ttc_ms_p90)}
+      ${(() => {
+        const calEntries = Object.entries(r.item_calibration_counts && Object.keys(r.item_calibration_counts).length ? r.item_calibration_counts : (r.calibration_counts || {})).filter(([, v]) => v > 0);
+        const dispEntries = Object.entries(r.disposition_counts || {}).filter(([, v]) => v > 0);
+        const has3 = r.pass_at_l0_count != null || r.nudge_feedback_level || r.nudge_flip_regression_count > 0 || calEntries.length || dispEntries.length;
+        if (!has3) return "";
+        const calStr = calEntries.length ? calEntries.map(([k, v]) => `${esc(k)}:${esc(v)}`).join(", ") : "—";
+        const dispStr = dispEntries.length ? dispEntries.map(([k, v]) => `${esc(k)}:${esc(v)}`).join(", ") : "—";
+        return `· 3-Axis: L0=${esc(r.pass_at_l0_count ?? "—")} (${fmtPct(r.first_pass_accuracy_l0 ?? r.first_pass_accuracy)}), tier=<code>${esc(r.nudge_feedback_level || "—")}</code>, flips=${esc(r.nudge_flip_regression_count || 0)} (items:${esc(r.item_flip_regression_count || 0)}) · Cal: ${calStr} · Disp: ${dispStr}`;
+      })()}
       · Cost: ${fmtCost(r.cost_usd)}${cross}${memSlices}
     </div>
     ${probes.length ? `<table>
@@ -400,7 +409,8 @@ function buildRunsTable(container, rows) {
     <tbody>${rows.map((r) => {
       const packsTitle = esc((r.pack_ids || []).join(", "));
       const isOpen = expanded.has(r.run_id);
-      const liftTag = r.recovery_active !== false && r.harness_lift != null && r.harness_lift !== 0 ? `<div class="sub">res: ${fmtPct(r.resolved_accuracy)} (+${(r.harness_lift * 100).toFixed(1)}%)</div>` : "";
+      const liftTag = r.recovery_active !== false && r.harness_lift != null && r.harness_lift !== 0 ? `<div class="sub">res: ${fmtPct(r.resolved_accuracy)} (${fmtDelta(r.harness_lift)})</div>` : "";
+      const flipBadge = (r.nudge_flip_regression_count || 0) > 0 ? `<span class="tag flag">flip×${esc(r.nudge_flip_regression_count)}</span>` : "";
       const nudgeTag = (r.nudge_retries_max > 0) ? `<div class="sub mono">nudge: ${esc(r.nudge_policy || "none")}:${esc(r.nudge_retries_max)}</div>` : "";
       const verTag = r.harness_version ? `<div class="sub mono">${esc(r.harness_version)}</div>` : "";
       const flagBadge = r.has_integrity_flag ? `<span class="tag flag">flag×${r.integrity_flags.length}</span>` : "";
@@ -418,7 +428,7 @@ function buildRunsTable(container, rows) {
         <td class="num">${fmtNum(r.avg_decode_tps)}${basisLabel(r)}</td>
         <td class="num" title="Per-probe CV across repetitions (— when repetitions=1)">${r.tps_cv_pct != null ? fmtNum(r.tps_cv_pct) + "%" : "—"}</td>
         <td class="num">${fmtTokens(r)}${r.cost_usd != null ? `<div class="sub">${fmtCost(r.cost_usd)}</div>` : ""}</td>
-        <td><span class="pill ${esc(r.verdict)}">${esc(r.verdict)}</span><div>${promoBadge}${resSlaBadge}${flagBadge}${warnBadge}</div><div class="sub">${esc(r.recorded_at)}</div></td>
+        <td><span class="pill ${esc(r.verdict)}">${esc(r.verdict)}</span><div>${promoBadge}${resSlaBadge}${flipBadge}${flagBadge}${warnBadge}</div><div class="sub">${esc(r.recorded_at)}</div></td>
       </tr>${isOpen ? detailHtml(r, 11) : ""}`;
     }).join("")}</tbody>
   </table>`;

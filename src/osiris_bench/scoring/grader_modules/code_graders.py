@@ -308,6 +308,7 @@ def build_constraint_exec_receipts(
             if isinstance(item_solvability, dict)
             else (item_solvability if isinstance(item_solvability, str) else None)
         )
+        solv_scope = "item" if isinstance(item_solvability, dict) else ("probe" if isinstance(item_solvability, str) and item_solvability.strip() else None)
         entry = {
             "item_id": iid,
             "passed": iok,
@@ -316,6 +317,8 @@ def build_constraint_exec_receipts(
         }
         if solv:
             entry["item_solvability"] = str(solv)
+            if solv_scope is not None:
+                entry["solvability_scope"] = solv_scope
         receipts.append(entry)
         if not iok:
             failed_codes.append(rcode or iid)

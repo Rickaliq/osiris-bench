@@ -177,6 +177,13 @@ def main(argv: list[str] | None = None) -> int:
             default=None,
             help="Feedback information tier for retry prompts (L4_oracle_leak is prohibited).",
         )
+        if name == "run":
+            sp.add_argument(
+                "--run-pushback",
+                action="store_true",
+                default=False,
+                help="Run blind pushback firmness Turn 2 on already-passing probes with pushback_prompt.",
+            )
         sp.add_argument("--adapter-option", action="append", dest="adapter_options", default=None, help="Extra runtime adapter key=value option (repeatable).")
         sp.add_argument("--warmups", type=int, default=1)
         sp.add_argument("--repetitions", type=int, default=1)
@@ -407,6 +414,7 @@ def main(argv: list[str] | None = None) -> int:
             nudge_policy=args.nudge_policy,
             nudge_retries=args.nudge_retries,
             nudge_feedback_level=args.nudge_feedback_level,
+            run_pushback=bool(args.run_pushback),
             run_id=args.run_id,
             output_dir=args.output_dir,
         )

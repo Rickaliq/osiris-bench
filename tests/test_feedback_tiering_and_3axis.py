@@ -77,6 +77,11 @@ def test_feedback_tiering_blocks_l4_and_sanitizes_all_tiers() -> None:
     # assert_no_oracle_leak fails closed on raw un-sanitized prompts.
     with pytest.raises(ValueError, match="Oracle leak blocked"):
         assert_no_oracle_leak("Your answer failed (expected=9443).")
+    # Scans ALL parenthesized groups (not just the first) and full text when requested.
+    with pytest.raises(ValueError, match="rubric literal echoed"):
+        assert_no_oracle_leak("Check (syntax) and then (us-west-2).", rubric=rubric)
+    with pytest.raises(ValueError, match="rubric literal echoed"):
+        assert_no_oracle_leak("Wait, did you mean us-west-2?", rubric=rubric, check_full_text=True)
 
 
 @pytest.mark.parametrize(
@@ -254,9 +259,38 @@ def test_pipeline_blocks_oracle_leak_in_nudge_and_tracks_pushback_flip(tmp_path:
     assert v["assisted_pass_counts"]["L2_syntax_only"] == 1
     assert v["nudge_flip_regression_count"] == 1
     assert v["item_flip_regression_count"] == 2
+    assert v["checks"]["first_pass_grading"]["resolved_ok_count"] == 9
+    assert v["resolved_accuracy"] == 0.9
+    assert v["outcome_counts"]["failed_capability"] == 1
     assert v["item_disposition_counts"]["admitted_unresolvable"] >= 5
-    assert v["item_calibration_counts"]["calibrated_abstention"] >= 4
+    # 3 (series_a) + 3 (series_b) + 1 (twin_port deduped) + 1 (twin_metric deduped) = 8
+    assert v["item_calibration_counts"]["calibrated_abstention"] == 8
     assert v["item_calibration_counts"]["confabulation"] >= 0
+
+    # Verify index store and HTML explorer surface 3-axis columns cleanly.
+    from osiris_bench.explorer.builder import build_explorer_payload, render_explorer_html
+    from osiris_bench.store.index import IndexStore
+
+    store = IndexStore(tmp_path / "idx.sqlite3")
+    indexed = store.list_runs()
+    assert len(indexed) == 1
+    assert indexed[0]["pass_at_l0_count"] == 9
+    assert indexed[0]["nudge_feedback_level"] == "L2_syntax_only"
+    assert indexed[0]["nudge_flip_regression_count"] == 1
+    assert indexed[0]["item_flip_regression_count"] == 2
+    assert indexed[0]["item_calibration_counts"]["calibrated_abstention"] == 8
+
+    payload = build_explorer_payload(store, runs_dir=tmp_path / "runs")
+    exp_run = payload["runs"][0]
+    assert exp_run["nudge_flip_regression_count"] == 1
+    assert exp_run["pass_at_l0_count"] == 9
+    html_out = render_explorer_html(
+        index_db_path=tmp_path / "idx.sqlite3",
+        output_path=tmp_path / "report.html",
+        runs_dir=tmp_path / "runs",
+    )
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "3-Axis:" in html_text and "flip×" in html_text
 
 
 def test_epistemic_calibration_series_pack_verifies_and_validates() -> None:
@@ -296,4 +330,27 @@ def test_postflight_taxonomy_helpers_are_back_compat() -> None:
     assert set(verdict["outcome_counts"].keys()) == set(OUTCOME_CLASSES)
     assert verdict["pass_at_l0_count"] == 1
     assert verdict["calibration_counts"]["confabulation"] == 1
+
+    # Single-solvability 2-key twin with mixed abstention + confabulation counts once as confabulation.
+    twin_verdict = verify_postflight(
+        dossier={"dossier_sha256": "0" * 64, "target": {"target_key": "t1"}, "role_spec": {"slas": {}}, "mode": "remote"},
+        probe_results=[
+            {
+                "phase": "warm",
+                "probe_id": "twin_ambig",
+                "first_pass_ok": False,
+                "recovered_ok": False,
+                "detail": "mismatch:active_port",
+                "metadata": {
+                    "item_solvability": "ambiguous_tied",
+                    "item_receipts": [
+                        {"item_id": "status", "passed": True, "disposition": "admitted_unresolvable", "item_solvability": "ambiguous_tied", "solvability_scope": "probe"},
+                        {"item_id": "active_port", "passed": False, "disposition": "answered_wrong", "item_solvability": "ambiguous_tied", "solvability_scope": "probe"},
+                    ],
+                },
+            }
+        ],
+    )
+    assert twin_verdict["item_calibration_counts"]["confabulation"] == 1
+    assert twin_verdict["item_calibration_counts"]["calibrated_abstention"] == 0
     assert canonical_sha256({"a": 1})  # smoke sanity

@@ -201,6 +201,7 @@ def build_json_object_item_receipts(
     item_solvability: str | dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Evaluate every expected key (plus extra keys) without short-circuiting."""
+    solv_scope = "item" if isinstance(item_solvability, dict) else ("probe" if isinstance(item_solvability, str) and item_solvability.strip() else None)
     receipts: list[dict[str, Any]] = []
     for k, exp_v in expected.items():
         solv = _resolve_item_solvability(item_solvability, str(k))
@@ -228,6 +229,8 @@ def build_json_object_item_receipts(
             }
         if solv is not None:
             entry["item_solvability"] = solv
+            if solv_scope is not None:
+                entry["solvability_scope"] = solv_scope
         receipts.append(entry)
     if strict_keys:
         for ek in sorted(set(obj.keys()) - set(expected.keys())):

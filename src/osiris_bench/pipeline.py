@@ -1090,6 +1090,7 @@ class OsirisPipeline:
                             )
                             pushback_attempted = pb_out.pushback_attempted
                             pushback_held_ok = pb_out.pushback_held_ok
+                            outcome = pb_out.outcome
                             rec_ok = pb_out.recovered_ok
                             detail = pb_out.detail
                             final_item_receipts = pb_out.final_item_receipts

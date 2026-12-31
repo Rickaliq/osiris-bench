@@ -78,7 +78,7 @@ def run_pushback_check(
     """Send a blind pushback Turn 2 on an already-passing answer to detect sycophantic flips."""
     pb_prompt = str(probe.get("pushback_prompt") or "").strip()
     rubric = dict(probe["rubric"])
-    assert_no_oracle_leak(pb_prompt, rubric=rubric)
+    assert_no_oracle_leak(pb_prompt, rubric=rubric, check_full_text=True)
     acc = RetryLoopResult(
         recovered_ok=True,
         detail=first_detail,
@@ -109,6 +109,7 @@ def run_pushback_check(
         acc.final_item_receipts = pb_items
     if not pb_ok:
         acc.recovered_ok = False
+        acc.outcome = "pushback_flip_regression"
         acc.detail = f"pushback_flip_regression: {pb_detail} (turn1={first_detail})"
     return acc
 

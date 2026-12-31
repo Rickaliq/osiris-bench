@@ -184,22 +184,38 @@ def sanitize_grader_feedback(
     return _sanitize_l3_diagnostic(detail, rubric=rubric)
 
 
-def assert_no_oracle_leak(text: str, *, rubric: dict[str, Any] | None = None) -> None:
-    """Fail-closed guard ensuring no model-visible prompt text leaks oracle data."""
+def assert_no_oracle_leak(
+    text: str,
+    *,
+    rubric: dict[str, Any] | None = None,
+    check_full_text: bool = False,
+) -> None:
+    """Fail-closed guard ensuring no model-visible prompt text leaks oracle data.
+
+    By default, scans the full text against ``ORACLE_LEAK_PATTERNS`` and scans
+    every parenthesized feedback payload against non-trivial rubric literals.
+    Pass ``check_full_text=True`` (e.g. for pushback prompts) to scan the entire
+    text against rubric literals as well.
+    """
     raw = str(text or "")
     for pat in ORACLE_LEAK_PATTERNS:
         m = pat.search(raw)
         if m:
             raise ValueError(f"Oracle leak blocked at feedback boundary (pattern={pat.pattern!r}, match={m.group(0)!r})")
-    # Check non-trivial rubric expected values only inside parenthesized feedback payload if present.
-    m_fb = re.search(r"\(([^)]+)\)", raw)
-    if m_fb and isinstance(rubric, dict):
-        fb_chunk = m_fb.group(1)
-        if not re.fullmatch(r"(?:mismatch|arg_mismatch|equals_mismatch|missing_key):[A-Za-z0-9_.-]+", fb_chunk.strip()):
-            for lit in _collect_rubric_secret_literals(rubric):
+    if isinstance(rubric, dict):
+        literals = _collect_rubric_secret_literals(rubric)
+        chunks = [raw] if check_full_text else re.findall(r"\(([^)]+)\)", raw)
+        for chunk in chunks:
+            stripped = chunk.strip()
+            if not check_full_text and re.fullmatch(
+                r"(?:mismatch|arg_mismatch|equals_mismatch|missing_key):[A-Za-z0-9_.-]+",
+                stripped,
+            ):
+                continue
+            for lit in literals:
                 if len(lit) >= 6 and re.search(
                     rf"(?<![A-Za-z0-9_]){re.escape(lit)}(?![A-Za-z0-9_])",
-                    fb_chunk,
+                    chunk,
                     flags=re.IGNORECASE,
                 ):
                     raise ValueError("Oracle leak blocked at feedback boundary (rubric literal echoed)")
