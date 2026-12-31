@@ -250,6 +250,42 @@ def extract_runtime_declared_settings(runtime_obs: dict[str, Any] | None) -> dic
         elif low in {"0", "false", "off", "disabled"}:
             declared["flash_attn"] = False
 
+    # Speculative / draft head flags (ensures dossiers distinguish draft vs bare runs)
+    for key, prop_keys, flags in (
+        ("spec_type", ("spec_type",), ("--spec-type",)),
+        ("draft_model_path", ("draft_model_path", "spec_draft_model"), ("--spec-draft-model", "--model-draft", "-md")),
+    ):
+        s_val = next((props.get(pk) for pk in prop_keys if props.get(pk) is not None), None)
+        if s_val is None and tokens:
+            s_val = _extract_flag_value(tokens, *flags)
+        if isinstance(s_val, str) and s_val.strip():
+            declared[key] = s_val.strip()
+
+    for key, prop_keys, flags in (
+        ("spec_draft_n_max", ("spec_draft_n_max", "draft_max"), ("--spec-draft-n-max", "--draft-max")),
+        ("draft_n_gpu_layers", ("draft_n_gpu_layers", "n_gpu_layers_draft"), ("--n-gpu-layers-draft", "--draft-n-gpu-layers", "-ngld")),
+    ):
+        i_val = next((props.get(pk) for pk in prop_keys if props.get(pk) is not None), None)
+        flag_val = _extract_flag_value(tokens, *flags) if tokens else None
+        if flag_val is not None and flag_val.lstrip("-").isdigit():
+            declared[key] = int(flag_val)
+        elif i_val is not None and not isinstance(i_val, bool):
+            try:
+                declared[key] = int(i_val)
+            except (TypeError, ValueError):
+                pass
+
+    p_min_raw = props.get("spec_draft_p_min")
+    if p_min_raw is None:
+        p_min_raw = props.get("draft_p_min")
+    if p_min_raw is None and tokens:
+        p_min_raw = _extract_flag_value(tokens, "--spec-draft-p-min", "--draft-p-min")
+    if p_min_raw is not None and not isinstance(p_min_raw, bool):
+        try:
+            declared["spec_draft_p_min"] = float(p_min_raw)
+        except (TypeError, ValueError):
+            pass
+
     return declared
 
 
