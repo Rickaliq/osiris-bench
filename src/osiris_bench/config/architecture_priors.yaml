@@ -27,9 +27,9 @@ attention_families:
 kv_cache_policy:
   recommended_default:
     cache_type_k: q8_0
-    cache_type_v: q4_0
+    cache_type_v: q8_0
     flash_attn: true
-    notes: "K-cache governs attention precision; V-cache tolerates q4_0 with minimal quality loss."
+    notes: "Symmetric q8_0/q8_0 baseline aligned with verified working configs; use tight_vram_fallback only when VRAM requires."
   small_model_floor:
     max_params_b: 8.0
     cache_type_k: q8_0
@@ -77,7 +77,7 @@ model_families:
     thinking_modes: ["off", "on"]
     default_kv_policy: recommended_default
     default_ctx_size: 32768
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
   qwen3_moe:
     display_name: "Qwen3 MoE"
     aliases: ["qwen3moe", "qwen3_moe", "a3b", "a22b"]
@@ -87,7 +87,7 @@ model_families:
     thinking_modes: ["off", "on"]
     default_kv_policy: recommended_default
     default_ctx_size: 32768
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
     max_parallel_slots: 2
   qwen4_moe:
     display_name: "Qwen4 MoE"
@@ -98,7 +98,7 @@ model_families:
     thinking_modes: ["off", "low", "high", "xhigh"]
     default_kv_policy: recommended_default
     default_ctx_size: 32768
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
     max_parallel_slots: 2
     notes: "Theoretical baseline only; live managed runtime flags and verified local receipts override these defaults."
   llama_dense:
@@ -110,7 +110,7 @@ model_families:
     thinking_modes: []
     default_kv_policy: recommended_default
     default_ctx_size: 16384
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
   deepseek_moe:
     display_name: "DeepSeek MoE / MLA"
     aliases: ["deepseek", "deepseek-r1", "deepseek-v3"]
@@ -120,7 +120,7 @@ model_families:
     thinking_modes: ["off", "on"]
     default_kv_policy: recommended_default
     default_ctx_size: 32768
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
     max_parallel_slots: 2
   gemma_dense:
     display_name: "Gemma Dense"
@@ -131,7 +131,7 @@ model_families:
     thinking_modes: []
     default_kv_policy: recommended_default
     default_ctx_size: 16384
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
   lfm_dense:
     display_name: "Liquid LFM Dense / Hybrid"
     aliases: ["lfm2.5", "lfm2", "lfm"]
@@ -141,7 +141,7 @@ model_families:
     thinking_modes: ["off", "on"]
     default_kv_policy: recommended_default
     default_ctx_size: 32768
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
   lfm_moe:
     display_name: "Liquid LFM MoE / Hybrid"
     aliases: ["lfm2moe", "lfm2_moe", "lfm_moe"]
@@ -151,7 +151,7 @@ model_families:
     thinking_modes: ["off", "on"]
     default_kv_policy: recommended_default
     default_ctx_size: 32768
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
     max_parallel_slots: 2
   default_dense:
     display_name: "Generic Dense Backbone"
@@ -162,7 +162,7 @@ model_families:
     thinking_modes: []
     default_kv_policy: recommended_default
     default_ctx_size: 16384
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
   default_moe:
     display_name: "Generic MoE Backbone"
     aliases: []
@@ -172,5 +172,5 @@ model_families:
     thinking_modes: []
     default_kv_policy: recommended_default
     default_ctx_size: 16384
-    recommended_batch_ubatch: [512, 256]
+    recommended_batch_ubatch: [512, 512]
     max_parallel_slots: 2

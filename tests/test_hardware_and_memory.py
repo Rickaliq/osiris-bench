@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from osiris_bench.hardware.memory import estimate_compute_scratch_gib, estimate_kv_gib
-from osiris_bench.hardware.probe import detect_hardware, estimate_vram_fit, probe_amd_drm_gpus
+from osiris_bench.hardware.probe import (
+    detect_hardware,
+    estimate_vram_fit,
+    probe_amd_drm_gpus,
+    reconcile_hardware_signature,
+)
 
 
 def test_amd_drm_probe_with_fake_sysfs(tmp_path: Path) -> None:
@@ -18,9 +23,32 @@ def test_amd_drm_probe_with_fake_sysfs(tmp_path: Path) -> None:
 
     gpus = probe_amd_drm_gpus(drm_root=tmp_path)
     assert len(gpus) == 1
+    assert gpus[0]["id"] == "amd-0x73bf-16gb"
     assert gpus[0]["vendor"] == "amd"
     assert gpus[0]["vram_total_gib"] == 16.0
     assert gpus[0]["vram_free_gib"] == 14.0
+
+
+def test_reconcile_hardware_signature_from_live_device() -> None:
+    dual_hw = {
+        "hardware_signature": "nvidia-gtx-1070-8gb-cuda+amd-0x73bf-16gb",
+        "gpus": [
+            {"id": "nvidia-gtx-1070-8gb-cuda", "vendor": "nvidia"},
+            {"id": "amd-0x73bf-16gb", "vendor": "amd"},
+        ],
+    }
+    assert reconcile_hardware_signature(dual_hw, {"source": "live", "device": "ROCm0"}) == "amd-0x73bf-16gb-rocm"
+    assert reconcile_hardware_signature(dual_hw, {"source": "live", "device": "CUDA0"}) == "nvidia-gtx-1070-8gb-cuda"
+    # Multi-GPU Vulkan stays ambiguous without ICD card mapping.
+    assert reconcile_hardware_signature(dual_hw, {"source": "live", "device": "Vulkan0"}) == dual_hw["hardware_signature"]
+    # Synthetic runtime obs never mutates hardware signature.
+    assert reconcile_hardware_signature(dual_hw, {"source": "synthetic", "device": "ROCm0"}) == dual_hw["hardware_signature"]
+
+    single_amd = {
+        "hardware_signature": "amd-0x73bf-16gb",
+        "gpus": [{"id": "amd-0x73bf-16gb", "vendor": "amd"}],
+    }
+    assert reconcile_hardware_signature(single_amd, {"source": "live", "device": "Vulkan1"}) == "amd-0x73bf-16gb-vulkan"
 
 
 def test_detect_hardware_cpu_fallback(tmp_path: Path) -> None:

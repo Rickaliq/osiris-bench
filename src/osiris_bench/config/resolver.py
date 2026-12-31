@@ -22,7 +22,11 @@ import yaml
 
 from osiris_bench.adapters.openai_compat import is_openai_hosted_url
 from osiris_bench.hardware.memory import estimate_compute_scratch_gib, estimate_kv_gib
-from osiris_bench.hardware.probe import detect_hardware, estimate_vram_fit
+from osiris_bench.hardware.probe import (
+    detect_hardware,
+    estimate_vram_fit,
+    reconcile_hardware_signature,
+)
 
 PRIORS_PATH = Path(__file__).resolve().parent / "architecture_priors.yaml"
 
@@ -139,7 +143,7 @@ def infer_model_family(
         "supports_thinking": False,
         "default_kv_policy": "recommended_default",
         "default_ctx_size": 16384,
-        "recommended_batch_ubatch": [512, 256],
+        "recommended_batch_ubatch": [512, 512],
     }
 
 
@@ -313,7 +317,7 @@ class EffectiveConfigResolver:
             hw_sig = "remote-openai-api"
             vram_gib = 0.0
         else:
-            hw_sig = str(hw.get("hardware_signature") or "unknown")
+            hw_sig = reconcile_hardware_signature(hw, runtime_obs)
             vram_gib = float(hw.get("primary_vram_gib") or 0.0)
 
         fam_id, fam_spec = infer_model_family(model_id, self.priors, architecture=architecture)
@@ -368,12 +372,12 @@ class EffectiveConfigResolver:
             kv_pol = kv_policies.get(str(fam_spec.get("default_kv_policy") or "recommended_default")) or {}
             kv_reason = f"family prior ({fam_id})"
 
-        batch, ubatch = (fam_spec.get("recommended_batch_ubatch") or [512, 256])[:2]
+        batch, ubatch = (fam_spec.get("recommended_batch_ubatch") or [512, 512])[:2]
         _set("ctx_size", int(fam_spec.get("default_ctx_size") or 16384), 2, "family_prior", f"default ctx for {fam_id}")
         _set("batch_size", int(batch), 2, "family_prior", f"default batch for {fam_id}")
         _set("ubatch_size", int(ubatch), 2, "family_prior", f"default ubatch for {fam_id}")
         _set("cache_type_k", str(kv_pol.get("cache_type_k") or "q8_0"), 2, "family_prior", kv_reason)
-        _set("cache_type_v", str(kv_pol.get("cache_type_v") or "q4_0"), 2, "family_prior", kv_reason)
+        _set("cache_type_v", str(kv_pol.get("cache_type_v") or "q8_0"), 2, "family_prior", kv_reason)
         _set("flash_attn", bool(kv_pol.get("flash_attn", True)), 2, "family_prior", kv_reason)
         _set("parallel", min(2, int(fam_spec.get("max_parallel_slots") or 1)) if is_moe else 1, 2, "family_prior", "MoE slot cap" if is_moe else "dense default")
         _set("n_gpu_layers", 99 if vram_gib > 0 else 0, 4, "hardware_envelope", "full GPU offload when GPU detected" if vram_gib > 0 else "CPU-only host")
@@ -463,7 +467,7 @@ class EffectiveConfigResolver:
             params_b=resolved_params,
             attention_family=attn_family,
             cache_type_k=str(settings.get("cache_type_k") or "q8_0"),
-            cache_type_v=str(settings.get("cache_type_v") or "q4_0"),
+            cache_type_v=str(settings.get("cache_type_v") or "q8_0"),
         )
         scratch_gib = estimate_compute_scratch_gib(
             batch_size=int(settings.get("batch_size") or 512),

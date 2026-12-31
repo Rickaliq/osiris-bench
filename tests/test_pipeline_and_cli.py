@@ -460,3 +460,59 @@ def test_lazy_load_runtime_adopts_runtime_declared_without_clobbering_overrides(
     conf = res_override["verdict"]["checks"]["applied_config_conformance"]
     assert conf["status"] == "FAILED"
     assert any("cache_type_v" in m for m in conf["mismatches"])
+
+
+def test_lazy_load_reconciles_rocm_hardware_signature_and_q8_defaults(tmp_path: Path) -> None:
+    pipe = OsirisPipeline(runs_dir=tmp_path / "runs", index_db_path=tmp_path / "osiris.sqlite3")
+    dual_hw = {
+        "hardware_signature": "nvidia-gtx-1070-8gb-cuda+amd-0x73bf-16gb",
+        "primary_vram_gib": 16.0,
+        "gpus": [
+            {"id": "nvidia-gtx-1070-8gb-cuda", "vendor": "nvidia", "vram_total_gib": 8.0},
+            {"id": "amd-0x73bf-16gb", "vendor": "amd", "vram_total_gib": 16.0},
+        ],
+    }
+
+    class RocmLazyAdapter(FakeRuntimeAdapter):
+        supports_applied_config_probe = True
+
+        def __init__(self) -> None:
+            super().__init__(props=None)
+            self._loaded = False
+
+        def observe_runtime_config(self) -> dict[str, Any]:
+            if not self._loaded:
+                return {"state": "stopped", "props": None, "slots": None, "argv": None}
+            return {
+                "source": "live",
+                "device": "ROCm0",
+                "server_props": {
+                    "n_ctx": 32768,
+                    "n_batch": 512,
+                    "n_ubatch": 512,
+                    "cache_type_k": "q8_0",
+                    "cache_type_v": "q8_0",
+                    "flash_attn": True,
+                },
+            }
+
+        def execute_request(self, payload: dict[str, Any], *, timeout_s: float | None = None) -> InferenceResult:
+            self._loaded = True
+            return super().execute_request(payload, timeout_s=timeout_s)
+
+    res = pipe.run(
+        model_id="qwen4-35b-a3b-Q4_K_M",
+        runtime_id="llama_server",
+        role_id="router_triage",
+        mode="remote",
+        hardware=dual_hw,
+        adapter=RocmLazyAdapter(),
+        run_id="run-rocm-sig-reconcile",
+    )
+    assert res["ok"] is True
+    dossier = json.loads((tmp_path / "runs" / "run-rocm-sig-reconcile" / "preflight_dossier.json").read_text(encoding="utf-8"))
+    assert dossier["axes"]["identity"]["hardware_signature"] == "amd-0x73bf-16gb-rocm"
+    assert dossier["target"]["hardware_signature"] == "amd-0x73bf-16gb-rocm"
+    assert res["resolved_config"]["settings"]["cache_type_v"] == "q8_0"
+    assert res["resolved_config"]["settings"]["ubatch_size"] == 512
+

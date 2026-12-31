@@ -240,7 +240,12 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
     elif req.runtime_id == "openai_compat" and is_openai_hosted_url(req.base_url):
         hw_sig = "remote-openai-api"
     else:
-        hw_sig = str(hw.get("hardware_signature") or "unknown")
+        resolved_hw = (
+            str(req.resolved_config.get("hardware_signature") or "").strip()
+            if isinstance(req.resolved_config, dict)
+            else ""
+        )
+        hw_sig = resolved_hw or str(hw.get("hardware_signature") or "unknown")
     if req.mode == "strict" and (req.runtime_id == "openai_compat" or req.runtime_id.endswith("_cli")):
         blockers.append(
             _issue(

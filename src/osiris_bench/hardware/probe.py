@@ -156,7 +156,7 @@ def probe_amd_drm_gpus(drm_root: Path = Path("/sys/class/drm")) -> list[dict[str
         vram_tag = f"{int(round(total_gib))}gb"
         gpus.append(
             {
-                "id": f"amd-{_slug(device_id or card.name)}-{vram_tag}-vulkan",
+                "id": f"amd-{_slug(device_id or card.name)}-{vram_tag}",
                 "name": name,
                 "vendor": "amd",
                 "device_index": card.name,
@@ -239,6 +239,67 @@ def detect_hardware(
         "primary_vram_gib": primary_vram,
         "gpus": gpus,
     }
+
+
+def _backend_from_device_name(device: str) -> str | None:
+    low = str(device or "").strip().lower()
+    if not low:
+        return None
+    if low.startswith(("rocm", "hip")):
+        return "rocm"
+    if low.startswith("cuda"):
+        return "cuda"
+    if low.startswith(("vulkan", "vk")):
+        return "vulkan"
+    if low.startswith("metal"):
+        return "metal"
+    if low == "cpu":
+        return "cpu"
+    return None
+
+
+def _strip_backend_suffix(gpu_id: str) -> str:
+    return re.sub(r"-(?:vulkan|rocm|hip|cuda|metal)$", "", str(gpu_id or "").strip())
+
+
+def reconcile_hardware_signature(
+    hardware: dict[str, Any],
+    runtime_obs: dict[str, Any] | None = None,
+) -> str:
+    """Reconcile host hardware_signature with a live, non-synthetic runtime device string."""
+    base_sig = str(hardware.get("hardware_signature") or "unknown")
+    if not isinstance(runtime_obs, dict) or not runtime_obs:
+        return base_sig
+    props = runtime_obs.get("server_props") if isinstance(runtime_obs.get("server_props"), dict) else {}
+    source = str(
+        runtime_obs.get("source")
+        or runtime_obs.get("resolution_source")
+        or props.get("source")
+        or ""
+    ).strip().lower()
+    if source == "synthetic" or props.get("synthetic") is True:
+        return base_sig
+    backend = _backend_from_device_name(str(runtime_obs.get("device") or ""))
+    if not backend:
+        return base_sig
+    gpus = [g for g in (hardware.get("gpus") or []) if isinstance(g, dict) and g.get("id")]
+    if not gpus:
+        if backend in {"rocm", "cuda", "vulkan"} and "+" not in base_sig and not base_sig.startswith("cpu-"):
+            return f"{_strip_backend_suffix(base_sig)}-{backend}"
+        return base_sig
+    if backend == "rocm":
+        matched = [g for g in gpus if str(g.get("vendor") or "").lower() == "amd"]
+    elif backend == "cuda":
+        matched = [g for g in gpus if str(g.get("vendor") or "").lower() == "nvidia"]
+    elif backend == "metal":
+        matched = [g for g in gpus if str(g.get("vendor") or "").lower() == "apple"]
+    elif backend == "vulkan":
+        matched = gpus if len(gpus) == 1 else []
+    else:
+        return base_sig
+    if len(matched) == 1:
+        return f"{_strip_backend_suffix(str(matched[0]['id']))}-{backend}"
+    return base_sig
 
 
 def estimate_vram_fit(

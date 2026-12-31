@@ -131,7 +131,7 @@ def estimate_kv_gib(
     params_b: float | None = None,
     attention_family: str = "gqa",
     cache_type_k: str = "q8_0",
-    cache_type_v: str = "q4_0",
+    cache_type_v: str = "q8_0",
     n_layers: int | None = None,
     n_kv_heads: int | None = None,
     head_dim: int | None = None,
@@ -139,7 +139,7 @@ def estimate_kv_gib(
     """Estimate KV-cache VRAM in GiB using exact layer metadata when available or family priors."""
     ctx = max(0, int(ctx_size))
     kb = KV_BYTES_PER_ELEM.get(str(cache_type_k or "f16").lower(), 1.0625)
-    vb = KV_BYTES_PER_ELEM.get(str(cache_type_v or "f16").lower(), 0.5625)
+    vb = KV_BYTES_PER_ELEM.get(str(cache_type_v or "f16").lower(), 1.0625)
     if n_layers and n_kv_heads and head_dim:
         bytes_per_token = n_layers * n_kv_heads * head_dim * (kb + vb)
         return round((bytes_per_token * ctx) / (1024**3), 3)
