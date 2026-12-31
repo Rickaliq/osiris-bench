@@ -27,14 +27,39 @@ from osiris_bench.tool_loop import run_tool_loop
 logger = logging.getLogger(__name__)
 
 
+_IMAGE_PART_EST_TOKENS = 256
+_IMAGE_HIGH_DETAIL_EST_TOKENS = 1024
+
+
 def _estimate_prompt_tokens(payload: dict[str, Any]) -> int:
-    """Deterministic stdlib estimate of prompt tokens including message framing."""
+    """Deterministic stdlib estimate of prompt tokens including framing and image parts."""
     msgs = payload.get("messages") or []
     tools = payload.get("tools") or []
-    chars = len(json.dumps(msgs, ensure_ascii=False))
+    chars = 0
+    image_tokens = 0
+    for msg in msgs:
+        if not isinstance(msg, dict):
+            chars += len(json.dumps(msg, ensure_ascii=False))
+            continue
+        content = msg.get("content")
+        if isinstance(content, list):
+            non_image_parts: list[Any] = []
+            for part in content:
+                if isinstance(part, dict) and part.get("type") in {"image_url", "input_image"}:
+                    img_meta = part.get("image_url") if isinstance(part.get("image_url"), dict) else {}
+                    detail = str(img_meta.get("detail") or part.get("detail") or "").strip().lower()
+                    image_tokens += (
+                        _IMAGE_HIGH_DETAIL_EST_TOKENS if detail == "high" else _IMAGE_PART_EST_TOKENS
+                    )
+                else:
+                    non_image_parts.append(part)
+            stripped = {**msg, "content": non_image_parts}
+            chars += len(json.dumps(stripped, ensure_ascii=False))
+        else:
+            chars += len(json.dumps(msg, ensure_ascii=False))
     if tools:
         chars += len(json.dumps(tools, ensure_ascii=False))
-    return int(math.ceil(chars / 3.0)) + (4 * len(msgs))
+    return int(math.ceil(chars / 3.0)) + image_tokens + (4 * len(msgs))
 
 
 def _deduplicate_pack_probes(packs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:

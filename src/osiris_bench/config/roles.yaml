@@ -151,7 +151,7 @@ roles:
       warmups: 1
       repetitions: 1
       max_tps_cv_pct: 10.0
-    probe_packs: []
+    probe_packs: [vision_smoke_v1]
 
   large_oracle:
     id: large_oracle
@@ -189,4 +189,4 @@ roles:
       warmups: 1
       repetitions: 1
       max_tps_cv_pct: 10.0
-    probe_packs: []
+    probe_packs: [vision_smoke_v1]

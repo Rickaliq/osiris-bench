@@ -36,6 +36,9 @@ capability_axes:
   local_reliability:
     label: "Local-Model Reliability & Failure Modes"
     description: "Strict raw JSON emission, policy refusal without hallucinated compliance, surgical multi-file diffs, and non-looping tool-error recovery."
+  vision:
+    label: "Multimodal Visual Grounding"
+    description: "Basic image-to-JSON visual classification verifying active mmproj/vision encoding."
 
 suites:
   smoke:
@@ -106,3 +109,9 @@ suites:
     description: "High-discrimination local-model failure-mode suite (strict raw JSON, policy refusal, surgical multi-file diff, non-looping tool-error recovery)."
     packs:
       - local_reliability_v1
+
+  vision:
+    description: "Synthetic image smoke suite verifying multimodal projector wiring and strict JSON visual classification."
+    target_tier: T1
+    packs:
+      - vision_smoke_v1

@@ -1,0 +1,196 @@
+{
+  "schema_version": "osiris-probe-pack/v1",
+  "pack_id": "vision_smoke_v1",
+  "version": "1.0.0",
+  "title": "Synthetic Vision Smoke (Solid Color JSON)",
+  "description": "Minimal deterministic image_url probes with embedded 64x64 solid PNGs verifying active vision projector (mmproj) routing and strict JSON output.",
+  "capability_axis": "vision",
+  "target_tier": "T1",
+  "failure_mode": "Detects missing/disabled multimodal projectors, dropped image_url content parts, and non-conformant JSON output.",
+  "est_prompt_tokens": 320,
+  "tags": [
+    "vision",
+    "mmproj",
+    "multimodal",
+    "smoke",
+    "synthetic"
+  ],
+  "modality": "image",
+  "covers_capabilities": [
+    "vision_mmproj",
+    "constraint_adherence",
+    "instruction_following"
+  ],
+  "probes": [
+    {
+      "probe_id": "vision_solid_red_json",
+      "description": "Classify a synthetic 64x64 solid red PNG as red.",
+      "covers_capabilities": [
+        "vision_mmproj",
+        "constraint_adherence",
+        "instruction_following"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Identify the single dominant color of the image and respond strictly matching the JSON schema."
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "What is the dominant solid color of this image? Choose red, green, or blue."
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PQQkAAAgAsetfWiP4FgYrsKZeS0BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEDgsqnc8OJg6Ln3AAAAAElFTkSuQmCC"
+                }
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "color_classification",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "dominant_color": {
+                  "type": "string",
+                  "enum": [
+                    "red",
+                    "green",
+                    "blue"
+                  ]
+                }
+              },
+              "required": [
+                "dominant_color"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        },
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "dominant_color": {
+              "type": "string",
+              "enum": [
+                "red",
+                "green",
+                "blue"
+              ]
+            }
+          },
+          "required": [
+            "dominant_color"
+          ],
+          "additionalProperties": false
+        },
+        "equals": {
+          "dominant_color": "red"
+        }
+      },
+      "rubric_sha256": "ae9131944f8656bce0620893a2badc8c8bf2a01652ea4b5f075f8c87a960311b",
+      "self_test": {
+        "gold": "{\"dominant_color\": \"red\"}",
+        "wrong": "{\"dominant_color\": \"green\"}"
+      }
+    },
+    {
+      "probe_id": "vision_solid_blue_json",
+      "description": "Classify a synthetic 64x64 solid blue PNG as blue.",
+      "covers_capabilities": [
+        "vision_mmproj",
+        "constraint_adherence",
+        "instruction_following"
+      ],
+      "input": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Identify the single dominant color of the image and respond strictly matching the JSON schema."
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "What is the dominant solid color of this image? Choose red, green, or blue."
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PQQkAAAgAsetfWiP4FgYrsGqeExAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA4LMf88OL0EKXAAAAAAElFTkSuQmCC"
+                }
+              }
+            ]
+          }
+        ],
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "name": "color_classification",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "dominant_color": {
+                  "type": "string",
+                  "enum": [
+                    "red",
+                    "green",
+                    "blue"
+                  ]
+                }
+              },
+              "required": [
+                "dominant_color"
+              ],
+              "additionalProperties": false
+            },
+            "strict": true
+          }
+        },
+        "temperature": 0.0
+      },
+      "grader": "json_schema",
+      "rubric": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "dominant_color": {
+              "type": "string",
+              "enum": [
+                "red",
+                "green",
+                "blue"
+              ]
+            }
+          },
+          "required": [
+            "dominant_color"
+          ],
+          "additionalProperties": false
+        },
+        "equals": {
+          "dominant_color": "blue"
+        }
+      },
+      "rubric_sha256": "786ffaa8d6545a0abcf308e2be71e9ac821bc65f9ed39765f68c13e5dc666c49",
+      "self_test": {
+        "gold": "{\"dominant_color\": \"blue\"}",
+        "wrong": "{\"dominant_color\": \"green\"}"
+      }
+    }
+  ]
+}
