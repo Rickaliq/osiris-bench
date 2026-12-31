@@ -444,6 +444,8 @@ class IndexStore:
                     nudge_policy TEXT,
                     nudge_retries_max INTEGER,
                     nudge_feedback_level TEXT,
+                    nudge_feedback_schedule_json TEXT,
+                    nudge_step_summary_json TEXT,
                     pass_at_l0_count INTEGER,
                     first_pass_accuracy_l0 REAL,
                     nudge_flip_regression_count INTEGER,
@@ -532,6 +534,8 @@ class IndexStore:
                 "nudge_policy": "TEXT",
                 "nudge_retries_max": "INTEGER",
                 "nudge_feedback_level": "TEXT",
+                "nudge_feedback_schedule_json": "TEXT",
+                "nudge_step_summary_json": "TEXT",
                 "pass_at_l0_count": "INTEGER",
                 "first_pass_accuracy_l0": "REAL",
                 "nudge_flip_regression_count": "INTEGER",
@@ -827,6 +831,16 @@ class IndexStore:
                 else int(eval_ctx.get("nudge_retries_max") or 0)
             ),
             "nudge_feedback_level": verdict.get("nudge_feedback_level") or eval_ctx.get("nudge_feedback_level"),
+            "nudge_feedback_schedule_json": (
+                json.dumps(list(verdict.get("nudge_feedback_schedule") or eval_ctx.get("nudge_feedback_schedule")))
+                if (verdict.get("nudge_feedback_schedule") or eval_ctx.get("nudge_feedback_schedule"))
+                else None
+            ),
+            "nudge_step_summary_json": (
+                json.dumps(list(verdict.get("nudge_step_summary")))
+                if verdict.get("nudge_step_summary")
+                else None
+            ),
             "pass_at_l0_count": verdict.get("pass_at_l0_count"),
             "first_pass_accuracy_l0": verdict.get("first_pass_accuracy_l0"),
             "nudge_flip_regression_count": verdict.get("nudge_flip_regression_count"),
@@ -879,7 +893,8 @@ class IndexStore:
                     recovery_active, out_of_envelope, setting_skew_json, turn1_fingerprint, failed_turn_timeout_count,
                     ttc_ms_mean, ttc_ms_p50, ttc_ms_p90, tokens_per_solved_task, mean_tokens_all_tasks, nudge_tokens_per_recovered,
                     nudge_policy, nudge_retries_max,
-                    nudge_feedback_level, pass_at_l0_count, first_pass_accuracy_l0,
+                    nudge_feedback_level, nudge_feedback_schedule_json, nudge_step_summary_json,
+                    pass_at_l0_count, first_pass_accuracy_l0,
                     nudge_flip_regression_count, item_flip_regression_count,
                     disposition_counts_json, calibration_counts_json,
                     assistance_level_counts_json, assisted_pass_counts_json,
@@ -903,7 +918,8 @@ class IndexStore:
                     :recovery_active, :out_of_envelope, :setting_skew_json, :turn1_fingerprint, :failed_turn_timeout_count,
                     :ttc_ms_mean, :ttc_ms_p50, :ttc_ms_p90, :tokens_per_solved_task, :mean_tokens_all_tasks, :nudge_tokens_per_recovered,
                     :nudge_policy, :nudge_retries_max,
-                    :nudge_feedback_level, :pass_at_l0_count, :first_pass_accuracy_l0,
+                    :nudge_feedback_level, :nudge_feedback_schedule_json, :nudge_step_summary_json,
+                    :pass_at_l0_count, :first_pass_accuracy_l0,
                     :nudge_flip_regression_count, :item_flip_regression_count,
                     :disposition_counts_json, :calibration_counts_json,
                     :assistance_level_counts_json, :assisted_pass_counts_json,
@@ -979,6 +995,8 @@ class IndexStore:
                     nudge_policy=excluded.nudge_policy,
                     nudge_retries_max=excluded.nudge_retries_max,
                     nudge_feedback_level=excluded.nudge_feedback_level,
+                    nudge_feedback_schedule_json=excluded.nudge_feedback_schedule_json,
+                    nudge_step_summary_json=excluded.nudge_step_summary_json,
                     pass_at_l0_count=excluded.pass_at_l0_count,
                     first_pass_accuracy_l0=excluded.first_pass_accuracy_l0,
                     nudge_flip_regression_count=excluded.nudge_flip_regression_count,
@@ -1040,6 +1058,7 @@ class IndexStore:
         nudge_policy: str | None = None,
         nudge_retries_max: int | None = None,
         nudge_feedback_level: str | None = None,
+        nudge_feedback_schedule: str | list[str] | tuple[str, ...] | None = None,
         pack_set_hash: str | None = None,
         config_profile_sha256: str | None = None,
     ) -> dict[str, Any] | None:
@@ -1070,6 +1089,13 @@ class IndexStore:
         if nudge_retries_max is not None:
             clauses.append("nudge_retries_max=?")
             params.append(int(nudge_retries_max))
+        if nudge_feedback_schedule is not None:
+            from osiris_bench.constants import normalize_nudge_feedback_schedule
+
+            norm_sched = normalize_nudge_feedback_schedule(nudge_feedback_schedule)
+            if norm_sched:
+                clauses.append("nudge_feedback_schedule_json=?")
+                params.append(json.dumps(norm_sched))
         with self._connect() as con:
             r = con.execute(
                 f"""
@@ -1135,6 +1161,10 @@ class IndexStore:
             item["assisted_pass_counts"] = json.loads(item.pop("assisted_pass_counts_json", "{}") or "{}")
             item["item_disposition_counts"] = json.loads(item.pop("item_disposition_counts_json", "{}") or "{}")
             item["item_calibration_counts"] = json.loads(item.pop("item_calibration_counts_json", "{}") or "{}")
+            raw_sched = item.pop("nudge_feedback_schedule_json", None)
+            item["nudge_feedback_schedule"] = json.loads(raw_sched) if raw_sched else None
+            raw_steps = item.pop("nudge_step_summary_json", None)
+            item["nudge_step_summary"] = json.loads(raw_steps) if raw_steps else None
             item["out_of_envelope"] = bool(item.get("out_of_envelope"))
             item["promotion_eligible"] = bool(item["promotion_eligible"])
             if item.get("recovery_active") is not None:
@@ -1267,6 +1297,9 @@ class IndexStore:
             tp = str(r.get("tool_protocol") or "unspecified").lower()
             np_str = str(r.get("nudge_policy") or "none").lower()
             nr_max = int(r.get("nudge_retries_max") or 0)
+            nf_lvl = str(r.get("nudge_feedback_level") or "none").lower()
+            nf_sched = list(r.get("nudge_feedback_schedule") or [])
+            nf_sched_key = ",".join(nf_sched).lower() if nf_sched else "none"
             cp_str = str(r.get("config_profile_id") or "unprofiled").lower()
             if layer_filter and el != layer_filter:
                 continue
@@ -1345,6 +1378,9 @@ class IndexStore:
                 "nudge_tokens_per_recovered": r.get("nudge_tokens_per_recovered"),
                 "nudge_policy": np_str,
                 "nudge_retries_max": nr_max,
+                "nudge_feedback_level": r.get("nudge_feedback_level"),
+                "nudge_feedback_schedule": nf_sched or None,
+                "nudge_step_summary": r.get("nudge_step_summary"),
                 "harness_lift": round((recovered - passed) / total, 4) if total else None,
                 "wilson_ci_95": list(ci) if ci else None,
                 "total_ms": r.get("total_ms"),
@@ -1359,7 +1395,11 @@ class IndexStore:
                 "schema_enforcement_mode": r.get("schema_enforcement_mode"),
                 "used_output_schema_count": r.get("used_output_schema_count"),
             }
-            group_key = (psh,) if allow_mixed_layers else (psh, el, ts, tp, hid, hver, np_str, str(nr_max), cp_str)
+            group_key = (
+                (psh,)
+                if allow_mixed_layers
+                else (psh, el, ts, tp, hid, hver, np_str, str(nr_max), nf_lvl, nf_sched_key, cp_str)
+            )
             groups.setdefault(group_key, []).append(entry)
 
         out_groups: list[dict[str, Any]] = []
@@ -1380,6 +1420,8 @@ class IndexStore:
                         str(e.get("harness_version") or "unversioned"),
                         str(e.get("nudge_policy") or "none"),
                         str(e.get("nudge_retries_max") or 0),
+                        str(e.get("nudge_feedback_level") or "none").lower(),
+                        ",".join(e.get("nudge_feedback_schedule") or []).lower() or "none",
                     )
                     for e in entries
                 }
@@ -1416,7 +1458,9 @@ class IndexStore:
                 "harness_version": gkey[5] if len(gkey) > 5 else "mixed",
                 "nudge_policy": gkey[6] if len(gkey) > 6 else "mixed",
                 "nudge_retries_max": int(gkey[7]) if len(gkey) > 7 else None,
-                "config_profile_id": gkey[8] if len(gkey) > 8 else "mixed",
+                "nudge_feedback_level": gkey[8] if len(gkey) > 8 else "mixed",
+                "nudge_feedback_schedule": gkey[9] if len(gkey) > 9 else "mixed",
+                "config_profile_id": gkey[10] if len(gkey) > 10 else "mixed",
                 "pack_ids": entries[0]["pack_ids"] if entries else [],
                 "probe_count": entries[0]["probe_count"] if entries else 0,
                 "runs": entries,

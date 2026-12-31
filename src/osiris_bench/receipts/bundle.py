@@ -140,8 +140,13 @@ def write_receipt_bundle(
             "metadata": row.get("metadata") or {},
         }
         samples.append(sample)
+        sample_file_obj = (
+            {**sample, "turn1_response": row["turn1_response"]}
+            if isinstance(row.get("turn1_response"), dict)
+            else sample
+        )
         s_path = quality_dir / f"{safe_id(probe_id)}-r{rep_idx}-{idx}.json"
-        s_path.write_text(json.dumps(sample, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        s_path.write_text(json.dumps(sample_file_obj, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     campaign = {
         "schema_version": SCHEMA_CAMPAIGN,

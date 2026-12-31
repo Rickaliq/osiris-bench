@@ -679,3 +679,185 @@ def test_ablate_branches_turn1_with_distinct_feedback_profile_hashes(tmp_path: P
         )
         is None
     )
+
+
+def test_turn1_snapshot_reload_and_index_explorer_schedule_surfaces(tmp_path: Path) -> None:
+    from osiris_bench.explorer.builder import build_explorer_payload, render_explorer_html
+    from osiris_bench.receipts.turn1_snapshot import load_turn1_cache_from_run_dir
+    from osiris_bench.store.index import IndexStore
+
+    rubric = {"expected": {"a": 1, "b": 2}}
+    pack_path = tmp_path / "p_snap.json"
+    pack_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "osiris-probe-pack/v1",
+                "pack_id": "tmp_snap_pack",
+                "modality": "text",
+                "covers_capabilities": ["json_schema_strict", "tool_calling"],
+                "probes": [
+                    {
+                        "probe_id": "snap_p1",
+                        "grader": "json_object_exact",
+                        "input": {"messages": [{"role": "user", "content": "return a=1,b=2"}]},
+                        "rubric": rubric,
+                        "rubric_sha256": canonical_sha256(rubric),
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class ReplaySpy:
+        def __init__(self, responses: list[str]) -> None:
+            self._responses = list(responses)
+            self.turn1_calls = 0
+            self.retry_prompts: list[str] = []
+
+        def observe_runtime_config(self) -> dict[str, Any]:
+            return {}
+
+        def execute_request(self, payload: dict[str, Any], *, timeout_s: float | None = None) -> InferenceResult:
+            msgs = payload.get("messages") or []
+            if len(msgs) <= 2:
+                self.turn1_calls += 1
+            else:
+                self.retry_prompts.append(str(msgs[-1]["content"]))
+            return InferenceResult(
+                content=self._responses.pop(0),
+                finish_reason="stop",
+                prompt_tokens=10,
+                completion_tokens=6,
+                total_ms=20.0,
+                decode_tps=30.0,
+            )
+
+    pipe = OsirisPipeline(runs_dir=tmp_path / "runs", index_db_path=tmp_path / "idx.sqlite3")
+    base_spy = ReplaySpy(['{"a": 1, "b": 99}'])
+    base_res = pipe.run(
+        model_id="snap-model",
+        role_id="router_triage",
+        mode="remote",
+        probe_pack_ids=[str(pack_path)],
+        warmups=0,
+        repetitions=1,
+        nudge_policy="none",
+        nudge_retries=0,
+        turn1_fingerprint="fp-snap-1",
+        adapter=base_spy,
+        run_id="snap-base",
+    )
+    assert base_res.get("stage") != "preflight"
+    assert base_spy.turn1_calls == 1
+    base_dir = tmp_path / "runs" / "snap-base"
+
+    # turn1_response is written to quality-samples/*.json, NOT bloated into campaign.json.
+    qfile = next((base_dir / "quality-samples").glob("*.json"))
+    qobj = json.loads(qfile.read_text(encoding="utf-8"))
+    assert qobj["turn1_response"]["content"] == '{"a": 1, "b": 99}'
+    campaign_obj = json.loads((base_dir / "campaign.json").read_text(encoding="utf-8"))
+    assert "turn1_response" not in campaign_obj["samples"][0]
+
+    # Reload into a new escalating run: 0 Turn-1 calls, replays exact Turn-1 failure into L1 -> L3!
+    replay_spy = ReplaySpy(['{"a": 1, "b": 99}', '{"a": 1, "b": 2}'])
+    rep_res = pipe.run(
+        model_id="snap-model",
+        role_id="router_triage",
+        mode="remote",
+        probe_pack_ids=[str(pack_path)],
+        warmups=0,
+        repetitions=1,
+        nudge_policy="auto_on_recoverable",
+        nudge_retries=2,
+        nudge_feedback_schedule="L1_blind_retry,L3_diagnostic_verifier",
+        turn1_fingerprint="fp-snap-1",
+        turn1_snapshot_dir=base_dir,
+        adapter=replay_spy,
+        run_id="snap-escalate",
+    )
+    assert replay_spy.turn1_calls == 0
+    assert len(replay_spy.retry_prompts) == 2
+    assert "mismatch:b" not in replay_spy.retry_prompts[0]
+    assert "mismatch:b" in replay_spy.retry_prompts[1]
+    assert rep_res["verdict"]["resolved_accuracy"] == 1.0
+
+    # Fail-closed checks on snapshot loader.
+    with pytest.raises(ValueError, match="fingerprint mismatch"):
+        load_turn1_cache_from_run_dir(base_dir, expected_turn1_fingerprint="fp-wrong")
+    with pytest.raises(ValueError, match="rubric_sha256 mismatch"):
+        load_turn1_cache_from_run_dir(base_dir, expected_pack_rubrics={("tmp_snap_pack", "snap_p1"): "0" * 64})
+    legacy_dir = tmp_path / "legacy_run"
+    (legacy_dir / "quality-samples").mkdir(parents=True)
+    legacy_obj = {k: v for k, v in qobj.items() if k != "turn1_response"}
+    (legacy_dir / "quality-samples" / "s.json").write_text(json.dumps(legacy_obj), encoding="utf-8")
+    with pytest.raises(ValueError, match="lacks 'turn1_response'"):
+        load_turn1_cache_from_run_dir(legacy_dir)
+
+    # Second run with identical profile_id='unprofiled' and retries=2 but L3 only -> must NOT collide or pool!
+    l3_spy = ReplaySpy(['{"a": 1, "b": 2}'])
+    pipe.run(
+        model_id="snap-model",
+        role_id="router_triage",
+        mode="remote",
+        probe_pack_ids=[str(pack_path)],
+        warmups=0,
+        repetitions=1,
+        nudge_policy="auto_on_recoverable",
+        nudge_retries=2,
+        nudge_feedback_level="L3_diagnostic_verifier",
+        turn1_fingerprint="fp-snap-1",
+        turn1_snapshot_dir=base_dir,
+        adapter=l3_spy,
+        run_id="snap-l3-only",
+    )
+    assert l3_spy.turn1_calls == 0
+
+    store = IndexStore(tmp_path / "idx.sqlite3")
+    by_id = {r["run_id"]: r for r in store.list_runs()}
+    assert by_id["snap-escalate"]["nudge_feedback_schedule"] == ["L1_blind_retry", "L3_diagnostic_verifier"]
+    assert len(by_id["snap-escalate"]["nudge_step_summary"]) == 2
+    assert by_id["snap-l3-only"]["nudge_feedback_schedule"] is None
+
+    # compare_runs stratifies bare vs L1->L3 vs L3-only even when config_profile_id is 'unprofiled'.
+    cmp_res = store.compare_runs()
+    assert cmp_res["group_count"] == 3
+
+    # find_cached_run isolates nudge_feedback_schedule cleanly.
+    with store._connect() as con:
+        con.execute("UPDATE indexed_runs SET verdict='VERIFIED' WHERE run_id='snap-escalate'")
+    assert (
+        store.find_cached_run(
+            "snap-model",
+            "openai_compat",
+            by_id["snap-escalate"]["hardware_signature"],
+            "router_triage",
+            by_id["snap-escalate"]["settings_hash"],
+            nudge_feedback_schedule="L1_blind_retry,L3_diagnostic_verifier",
+        )
+        is not None
+    )
+    assert (
+        store.find_cached_run(
+            "snap-model",
+            "openai_compat",
+            by_id["snap-escalate"]["hardware_signature"],
+            "router_triage",
+            by_id["snap-escalate"]["settings_hash"],
+            nudge_feedback_schedule="L2_syntax_only,L3_diagnostic_verifier",
+        )
+        is None
+    )
+
+    # HTML explorer surfaces both nudge_feedback_schedule and nudge_step_summary.
+    payload = build_explorer_payload(store, runs_dir=tmp_path / "runs")
+    p_by_id = {r["run_id"]: r for r in payload["runs"]}
+    assert p_by_id["snap-escalate"]["nudge_feedback_schedule"] == ["L1_blind_retry", "L3_diagnostic_verifier"]
+    assert len(p_by_id["snap-escalate"]["nudge_step_summary"]) == 2
+    html_out = render_explorer_html(
+        index_db_path=tmp_path / "idx.sqlite3",
+        output_path=tmp_path / "report.html",
+        runs_dir=tmp_path / "runs",
+    )
+    html_text = html_out.read_text(encoding="utf-8")
+    assert "nudge_feedback_schedule" in html_text and "nudge_step_summary" in html_text and "Steps:" in html_text

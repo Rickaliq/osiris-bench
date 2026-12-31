@@ -30,6 +30,7 @@ from osiris_bench.hardware.probe import detect_hardware
 from osiris_bench.nudge_runner import count_item_flip_regressions, run_nudge_retries, run_pushback_check
 from osiris_bench.packs.registry import load_probe_pack
 from osiris_bench.plugins import discover_runtime_adapters
+from osiris_bench.receipts import turn1_snapshot
 from osiris_bench.receipts.bundle import write_receipt_bundle
 from osiris_bench.scoring.calibration import compute_paired_ablation
 from osiris_bench.scoring.graders import grade_probe_with_receipts
@@ -594,6 +595,7 @@ class OsirisPipeline:
         model_limitations: dict[str, Any] | None = None,
         allow_setting_skew: bool = False,
         promotion_eligible: bool = False,
+        turn1_snapshot_dir: Path | str | None = None,
     ) -> dict[str, Any]:
         dossier, _ = self._preflight_with_resolved(
             model_id=model_id,
@@ -666,6 +668,7 @@ class OsirisPipeline:
         promotion_eligible: bool = False,
         turn1_fingerprint: str | None = None,
         turn1_cache: dict[tuple[str, str, int], dict[str, Any]] | None = None,
+        turn1_snapshot_dir: Path | str | None = None,
         preloaded_packs: list[dict[str, Any]] | None = None,
         runtime_obs_cache: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -745,6 +748,8 @@ class OsirisPipeline:
         pack_refs = list(probe_pack_ids) if probe_pack_ids else list(dossier["probe_pack_ids"])
         raw_packs = shared_packs if shared_packs is not None else [load_probe_pack(pid) for pid in pack_refs]
         packs, skipped_duplicate_probes = _deduplicate_pack_probes(raw_packs)
+        if turn1_snapshot_dir is not None and turn1_cache is None:
+            turn1_cache, _ = turn1_snapshot.load_turn1_cache_from_run_dir(turn1_snapshot_dir, expected_turn1_fingerprint=turn1_fingerprint, expected_pack_rubrics=turn1_snapshot.expected_rubrics_from_packs(packs))
         if skipped_duplicate_probes:
             logger.info(
                 "Deduplicated %d overlapping probe(s) across packs: %s",
@@ -1227,6 +1232,7 @@ class OsirisPipeline:
                             "api_duration_ms": api_ms_cum,
                             "metadata": meta,
                             "error": first_error,
+                            "turn1_response": turn1_snapshot.build_turn1_response_snapshot(res, first_ok=first_ok, first_detail=first_detail, first_item_receipts=first_item_receipts),
                             **({"item_receipts": final_item_receipts} if final_item_receipts else {}),
                         }
                     )
@@ -1336,6 +1342,7 @@ class OsirisPipeline:
         model_limitations: dict[str, Any] | None = None,
         allow_setting_skew: bool = False,
         promotion_eligible: bool = False,
+        turn1_snapshot_dir: Path | str | None = None,
     ) -> dict[str, Any]:
         """Run the same (model, hardware, settings, pack_set) across ordered layer conditions.
 
@@ -1399,6 +1406,9 @@ class OsirisPipeline:
             )
             t1_cache_hit = turn1_fp in turn1_caches
             t1_cache = turn1_caches.setdefault(turn1_fp, {})
+            if turn1_snapshot_dir is not None and not t1_cache:
+                t1_cache, _ = turn1_snapshot.load_turn1_cache_from_run_dir(turn1_snapshot_dir, expected_turn1_fingerprint=turn1_fp, expected_pack_rubrics=turn1_snapshot.expected_rubrics_from_packs(shared_packs) if shared_packs else None)
+                turn1_caches[turn1_fp], t1_cache_hit = t1_cache, True
             # Skip redundant warmups when reusing an already-executed Turn 1 cache in the same ablation.
             eff_warmups = 0 if (t1_cache_hit and t1_cache) else warmups
             cond_adapter = adapter_factory(cond) if callable(adapter_factory) else cond.get("adapter")

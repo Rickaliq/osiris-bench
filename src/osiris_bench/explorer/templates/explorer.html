@@ -379,11 +379,15 @@ function detailHtml(r, colspan = 11) {
       ${(() => {
         const calEntries = Object.entries(r.item_calibration_counts && Object.keys(r.item_calibration_counts).length ? r.item_calibration_counts : (r.calibration_counts || {})).filter(([, v]) => v > 0);
         const dispEntries = Object.entries(r.disposition_counts || {}).filter(([, v]) => v > 0);
-        const has3 = r.pass_at_l0_count != null || r.nudge_feedback_level || r.nudge_flip_regression_count > 0 || calEntries.length || dispEntries.length;
+        const sched = Array.isArray(r.nudge_feedback_schedule) && r.nudge_feedback_schedule.length ? r.nudge_feedback_schedule.join(" → ") : "";
+        const steps = Array.isArray(r.nudge_step_summary) && r.nudge_step_summary.length ? r.nudge_step_summary.map((s) => `#${esc(s.attempt)} ${esc(s.feedback_level)} ${esc(s.recovered)}/${esc(s.attempted)} (flip:${esc(s.item_flip_regressions_from_prev ?? 0)}/${esc(s.item_flip_regressions_from_turn1 ?? 0)})`).join(", ") : "";
+        const has3 = r.pass_at_l0_count != null || r.nudge_feedback_level || sched || steps || r.nudge_flip_regression_count > 0 || calEntries.length || dispEntries.length;
         if (!has3) return "";
         const calStr = calEntries.length ? calEntries.map(([k, v]) => `${esc(k)}:${esc(v)}`).join(", ") : "—";
         const dispStr = dispEntries.length ? dispEntries.map(([k, v]) => `${esc(k)}:${esc(v)}`).join(", ") : "—";
-        return `· 3-Axis: L0=${esc(r.pass_at_l0_count ?? "—")} (${fmtPct(r.first_pass_accuracy_l0 ?? r.first_pass_accuracy)}), tier=<code>${esc(r.nudge_feedback_level || "—")}</code>, flips=${esc(r.nudge_flip_regression_count || 0)} (items:${esc(r.item_flip_regression_count || 0)}) · Cal: ${calStr} · Disp: ${dispStr}`;
+        const schedStr = sched ? `, sched=<code>${esc(sched)}</code>` : "";
+        const stepsStr = steps ? ` · Steps: ${steps}` : "";
+        return `· 3-Axis: L0=${esc(r.pass_at_l0_count ?? "—")} (${fmtPct(r.first_pass_accuracy_l0 ?? r.first_pass_accuracy)}), tier=<code>${esc(r.nudge_feedback_level || "—")}</code>${schedStr}, flips=${esc(r.nudge_flip_regression_count || 0)} (items:${esc(r.item_flip_regression_count || 0)})${stepsStr} · Cal: ${calStr} · Disp: ${dispStr}`;
       })()}
       · Cost: ${fmtCost(r.cost_usd)}${cross}${memSlices}
     </div>

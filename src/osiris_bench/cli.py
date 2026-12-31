@@ -210,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "run":
             sp.add_argument("--run-id", default=None)
             sp.add_argument("--output-dir", type=Path, default=None)
+            sp.add_argument("--turn1-from", type=Path, default=None, help="Reload frozen Turn-1 responses from a saved run directory's quality-samples/*.json.")
 
     p_verify = sub.add_parser("verify", help="Verify an existing receipt bundle directory offline.")
     p_verify.add_argument("run_dir", type=Path)
@@ -295,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
     p_abl.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
     p_abl.add_argument("--index-db", type=Path, default=DEFAULT_INDEX_DB)
     p_abl.add_argument("--run-prefix", default=None)
+    p_abl.add_argument("--turn1-from", type=Path, default=None, help="Reload frozen Turn-1 responses from a saved run directory's quality-samples/*.json.")
     p_abl.add_argument("--allow-setting-skew", action="store_true", default=False, help="Downgrade runtime_contract mismatches to explicit warnings.")
     p_abl.add_argument("--output", type=Path, default=None)
 
@@ -428,6 +430,7 @@ def main(argv: list[str] | None = None) -> int:
             run_pushback=bool(args.run_pushback),
             run_id=args.run_id,
             output_dir=args.output_dir,
+            turn1_snapshot_dir=args.turn1_from,
         )
         _print_json(result)
         return 0 if result.get("ok") else 1
@@ -543,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
             enforce_schema=enforce_schema,
             conditions=conditions,
             run_prefix=args.run_prefix or (matrix_spec.get("matrix_id") or None),
+            turn1_snapshot_dir=args.turn1_from,
             runtime_contract=matrix_spec.get("runtime_contract"),
             model_limitations=matrix_spec.get("model_limitations"),
             allow_setting_skew=bool(args.allow_setting_skew),

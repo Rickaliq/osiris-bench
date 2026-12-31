@@ -387,6 +387,8 @@ def build_explorer_payload(
             "nudge_policy": r.get("nudge_policy") or "none",
             "nudge_retries_max": int(r.get("nudge_retries_max") or 0),
             "nudge_feedback_level": r.get("nudge_feedback_level"),
+            "nudge_feedback_schedule": r.get("nudge_feedback_schedule"),
+            "nudge_step_summary": r.get("nudge_step_summary"),
             "pass_at_l0_count": r.get("pass_at_l0_count"),
             "first_pass_accuracy_l0": r.get("first_pass_accuracy_l0"),
             "nudge_flip_regression_count": int(r.get("nudge_flip_regression_count") or 0),
