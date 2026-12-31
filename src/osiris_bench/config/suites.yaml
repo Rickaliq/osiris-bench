@@ -39,7 +39,9 @@ capability_axes:
 
 suites:
   smoke:
-    description: "Frozen v1 baseline (6 packs, 10 probes)."
+    description: "Frozen v1 baseline (6 packs, 10 probes; T0 smoke-only, not for T2/T3 promotion)."
+    target_tier: T0
+    smoke_only: true
     packs:
       - core_json_v1
       - tool_calling_v1

@@ -133,3 +133,60 @@ roles:
       repetitions: 1
       max_tps_cv_pct: 10.0
     probe_packs: [tool_use_v2, mcp_tool_calling_v1]
+
+  vision_worker:
+    id: vision_worker
+    label: "Vision & Multimodal Worker"
+    description: "Screenshot, UI, and document inspection requiring multimodal projector support."
+    modality: image
+    required_capabilities: [vision_mmproj, constraint_adherence]
+    min_vram_gib: 6.0
+    slas:
+      min_ctx: 16384
+      min_decode_tps: 10.0
+      concurrency: 1
+      first_pass_accuracy_min: 0.90
+      resolved_accuracy_min: 1.0
+      avg_turns_to_pass_max: 1.25
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 10.0
+    probe_packs: []
+
+  large_oracle:
+    id: large_oracle
+    label: "Large Out-of-Core Oracle"
+    description: "High-capacity sequential deliberation and calibration role (single-slot, relaxed throughput floor)."
+    modality: text
+    required_capabilities: [deliberation, dependency_ordering, evidence_conflict_resolution]
+    min_vram_gib: 12.0
+    slas:
+      min_ctx: 4096
+      min_decode_tps: 4.0
+      concurrency: 1
+      first_pass_accuracy_min: 0.90
+      resolved_accuracy_min: 0.95
+      avg_turns_to_pass_max: 1.25
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 10.0
+    probe_packs: [reasoning_constraints_v2, calibration_v3]
+
+  omni_realtime:
+    id: omni_realtime
+    label: "Realtime Multimodal Router"
+    description: "Always-resident low-latency multimodal triage and sensory routing."
+    modality: image
+    required_capabilities: [vision_mmproj, instruction_following]
+    min_vram_gib: 4.0
+    slas:
+      min_ctx: 16384
+      min_decode_tps: 20.0
+      concurrency: 2
+      first_pass_accuracy_min: 0.90
+      resolved_accuracy_min: 1.0
+      avg_turns_to_pass_max: 1.25
+      warmups: 1
+      repetitions: 1
+      max_tps_cv_pct: 10.0
+    probe_packs: []
