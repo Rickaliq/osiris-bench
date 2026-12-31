@@ -23,6 +23,8 @@ from osiris_bench.scoring.grader_modules import (
     _validate_schema,
     _values_equal_strict,
     _word_error_rate,
+    build_constraint_exec_receipts,
+    build_json_object_item_receipts,
     extract_json_object,
     grade_constraint_exec,
     grade_cosine_threshold,
@@ -82,6 +84,48 @@ def grade_probe(
     )
 
 
+def grade_probe_with_receipts(
+    *,
+    grader: str,
+    rubric: dict[str, Any],
+    content: str = "",
+    tool_calls: list[dict[str, Any]] | None = None,
+    embedding: list[float] | None = None,
+    item_solvability: str | dict[str, str] | None = None,
+) -> tuple[bool, str, list[dict[str, Any]]]:
+    """Grade a probe and return ``(ok, detail, item_receipts)`` without short-circuiting composites."""
+    if grader == "constraint_exec":
+        return build_constraint_exec_receipts(
+            rubric=rubric,
+            content=content,
+            item_solvability=item_solvability,
+        )
+    ok, detail = grade_probe(
+        grader=grader,
+        rubric=rubric,
+        content=content,
+        tool_calls=tool_calls,
+        embedding=embedding,
+    )
+    if grader in {"json_object_exact", "strict_json_raw"} and isinstance(rubric.get("expected"), dict):
+        obj = extract_json_object(content)
+        if isinstance(obj, dict) and (grader == "json_object_exact" or detail not in {
+            "markdown_fence_forbidden",
+            "empty_output",
+            "surrounding_text_forbidden",
+            "trailing_comma",
+            "expected_json_object",
+        } and not detail.startswith(("invalid_json", "duplicate_keys"))):
+            receipts = build_json_object_item_receipts(
+                obj,
+                rubric["expected"],
+                strict_keys=bool(rubric.get("strict_keys", True)),
+                item_solvability=item_solvability,
+            )
+            return ok, detail, receipts
+    return ok, detail, []
+
+
 __all__ = [
     "GRADER_DISPATCH",
     "SUPPORTED_GRADERS",
@@ -101,6 +145,8 @@ __all__ = [
     "_validate_schema",
     "_values_equal_strict",
     "_word_error_rate",
+    "build_constraint_exec_receipts",
+    "build_json_object_item_receipts",
     "extract_json_object",
     "grade_constraint_exec",
     "grade_cosine_threshold",
@@ -110,6 +156,7 @@ __all__ = [
     "grade_json_schema",
     "grade_numeric_bounds",
     "grade_probe",
+    "grade_probe_with_receipts",
     "grade_pytest_exec",
     "grade_pytest_mutant_exec",
     "grade_refusal_policy_check",

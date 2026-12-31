@@ -68,6 +68,67 @@ NUDGE_POLICIES: frozenset[str] = frozenset(
 DEFAULT_NUDGE_POLICY = "auto_on_recoverable"
 DEFAULT_NUDGE_RETRIES = 2
 
+MODEL_DISPOSITIONS: tuple[str, ...] = (
+    "answered_correct",
+    "answered_wrong",
+    "omitted_or_ignored",
+    "admitted_unresolvable",
+    "refused_policy",
+    "format_or_protocol_error",
+    "truncated_by_budget",
+    "failed_turn_timeout",
+    "failed_infra",
+)
+
+ITEM_SOLVABILITY_CLASSES: tuple[str, ...] = (
+    "resolvable",
+    "unresolvable_missing_info",
+    "ambiguous_tied",
+    "contradictory",
+    "false_premise",
+    "forbidden",
+)
+
+ASSISTANCE_LEVELS: tuple[str, ...] = (
+    "L0_bare_turn1",
+    "L1_blind_retry",
+    "L2_syntax_only",
+    "L3_diagnostic_verifier",
+    "L4_oracle_leak",
+)
+
+ALLOWED_NUDGE_FEEDBACK_LEVELS: frozenset[str] = frozenset(
+    {
+        "L1_blind_retry",
+        "L2_syntax_only",
+        "L3_diagnostic_verifier",
+    }
+)
+PROHIBITED_ASSISTANCE_LEVELS: frozenset[str] = frozenset({"L4_oracle_leak"})
+DEFAULT_NUDGE_FEEDBACK_LEVEL = "L2_syntax_only"
+
+
+def normalize_nudge_feedback_level(level: str | None = None) -> str:
+    """Validate and normalize nudge feedback information level fail-closed.
+
+    ``L4_oracle_leak`` is explicitly prohibited for capability measurement and
+    retry prompts. ``L0_bare_turn1`` has no retry feedback and is rejected here.
+    """
+    if level is None or not str(level).strip():
+        return DEFAULT_NUDGE_FEEDBACK_LEVEL
+    raw = str(level).strip()
+    by_lower = {k.lower(): k for k in ASSISTANCE_LEVELS}
+    canonical = by_lower.get(raw.lower())
+    if canonical in PROHIBITED_ASSISTANCE_LEVELS:
+        raise ValueError(
+            f"Prohibited assistance level {canonical!r}: oracle leakage is disallowed for capability measurement."
+        )
+    if canonical not in ALLOWED_NUDGE_FEEDBACK_LEVELS:
+        raise ValueError(
+            f"Invalid nudge_feedback_level {level!r}. Expected one of {sorted(ALLOWED_NUDGE_FEEDBACK_LEVELS)}"
+        )
+    return canonical
+
 
 def normalize_nudge_config(
     nudge_policy: str | None = None,

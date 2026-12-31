@@ -116,6 +116,16 @@ def write_receipt_bundle(
                 "detail": row.get("detail"),
                 "finish_reason": row.get("finish_reason"),
                 "final_finish_reason": (row.get("metadata") or {}).get("final_finish_reason") or row.get("finish_reason"),
+                **(
+                    {"item_receipts": row["item_receipts"]}
+                    if isinstance(row.get("item_receipts"), list) and row["item_receipts"]
+                    else (
+                        {"item_receipts": row["metadata"]["item_receipts"]}
+                        if isinstance((row.get("metadata") or {}).get("item_receipts"), list)
+                        and (row.get("metadata") or {})["item_receipts"]
+                        else {}
+                    )
+                ),
             },
             "normalized_result": {
                 "prompt_tokens": row.get("prompt_tokens"),

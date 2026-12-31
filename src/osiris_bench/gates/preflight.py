@@ -116,6 +116,7 @@ class PreflightRequest:
     config_profile_sha256: str | None = None
     nudge_policy: str | None = None
     nudge_retries: int | None = None
+    nudge_feedback_level: str | None = None
     runtime_contract: dict[str, Any] | None = None
     model_limitations: dict[str, Any] | None = None
     allow_setting_skew: bool = False
@@ -231,6 +232,16 @@ def run_preflight(req: PreflightRequest) -> dict[str, Any]:
         blockers.append(_issue("selection", code, str(exc)))
         eval_ctx["nudge_policy"] = str(req.nudge_policy or "none")
         eval_ctx["nudge_retries_max"] = 0
+    if req.nudge_feedback_level is not None or int(eval_ctx.get("nudge_retries_max") or 0) > 0:
+        from osiris_bench.constants import normalize_nudge_feedback_level
+
+        try:
+            eval_ctx["nudge_feedback_level"] = normalize_nudge_feedback_level(req.nudge_feedback_level)
+        except ValueError as exc:
+            sel_ok = False
+            msg = str(exc)
+            code = "prohibited_assistance_level" if "Prohibited" in msg else "invalid_nudge_feedback_level"
+            blockers.append(_issue("selection", code, msg))
     axes["selection"] = {"status": "PASS" if sel_ok else "BLOCK"}
 
     # Axis 1: Hardware & runtime identity

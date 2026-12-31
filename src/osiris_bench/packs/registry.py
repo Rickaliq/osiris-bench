@@ -12,6 +12,7 @@ import yaml
 
 from osiris_bench.constants import (
     ID_RE,
+    ITEM_SOLVABILITY_CLASSES,
     SCHEMA_PROBE_PACK,
     SCHEMA_ROLE_SPEC,
     SHA256_RE,
@@ -160,6 +161,23 @@ def validate_probe_pack(pack: dict[str, Any]) -> list[str]:
             if not isinstance(rubric.get("schema"), dict) or not rubric.get("schema"):
                 errors.append(
                     f"probes[{idx}] ({probe.get('probe_id')}) json_schema requires non-empty rubric.schema dict"
+                )
+        item_solv = probe.get("item_solvability")
+        if item_solv is not None:
+            if isinstance(item_solv, str):
+                if item_solv not in ITEM_SOLVABILITY_CLASSES:
+                    errors.append(
+                        f"probes[{idx}] ({probe.get('probe_id')}) invalid item_solvability {item_solv!r}"
+                    )
+            elif isinstance(item_solv, dict):
+                for ik, iv in item_solv.items():
+                    if not isinstance(iv, str) or iv not in ITEM_SOLVABILITY_CLASSES:
+                        errors.append(
+                            f"probes[{idx}] ({probe.get('probe_id')}) invalid item_solvability[{ik!r}]={iv!r}"
+                        )
+            else:
+                errors.append(
+                    f"probes[{idx}] ({probe.get('probe_id')}) item_solvability must be a string or object"
                 )
     return errors
 

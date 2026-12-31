@@ -171,6 +171,12 @@ def main(argv: list[str] | None = None) -> int:
             default=DEFAULT_NUDGE_RETRIES,
             help="Max deterministic nudge retries when nudge policy is enabled (default: 2; orthogonal to eval_layer).",
         )
+        sp.add_argument(
+            "--nudge-feedback-level",
+            choices=["L1_blind_retry", "L2_syntax_only", "L3_diagnostic_verifier"],
+            default=None,
+            help="Feedback information tier for retry prompts (L4_oracle_leak is prohibited).",
+        )
         sp.add_argument("--adapter-option", action="append", dest="adapter_options", default=None, help="Extra runtime adapter key=value option (repeatable).")
         sp.add_argument("--warmups", type=int, default=1)
         sp.add_argument("--repetitions", type=int, default=1)
@@ -375,6 +381,7 @@ def main(argv: list[str] | None = None) -> int:
                 layer_preset=args.layer_preset,
                 nudge_policy=args.nudge_policy,
                 nudge_retries=args.nudge_retries,
+                nudge_feedback_level=args.nudge_feedback_level,
             )
             _print_json(dossier)
             return 0 if dossier.get("status") == "PASS" else 2
@@ -399,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
             layer_preset=args.layer_preset,
             nudge_policy=args.nudge_policy,
             nudge_retries=args.nudge_retries,
+            nudge_feedback_level=args.nudge_feedback_level,
             run_id=args.run_id,
             output_dir=args.output_dir,
         )

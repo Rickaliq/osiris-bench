@@ -1,0 +1,299 @@
+"""Regression tests for oracle-leak prevention, feedback tiering, 3-axis taxonomy, item receipts, and epistemic pack."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from osiris_bench.adapters.base import InferenceResult
+from osiris_bench.constants import canonical_sha256, normalize_nudge_feedback_level
+from osiris_bench.gates.postflight import (
+    OUTCOME_CLASSES,
+    classify_assistance_level,
+    classify_model_disposition,
+    verify_postflight,
+)
+from osiris_bench.gates.preflight import PreflightRequest, run_preflight
+from osiris_bench.packs.registry import (
+    load_probe_pack,
+    resolve_suite_packs,
+    validate_probe_pack,
+    verify_probe_pack,
+)
+from osiris_bench.pipeline import OsirisPipeline
+from osiris_bench.scoring.feedback import (
+    ORACLE_LEAK_PATTERNS,
+    assert_no_oracle_leak,
+    build_nudge_prompt,
+)
+from osiris_bench.scoring.graders import grade_probe, grade_probe_with_receipts
+
+
+def test_feedback_tiering_blocks_l4_and_sanitizes_all_tiers() -> None:
+    with pytest.raises(ValueError, match="Prohibited assistance level"):
+        normalize_nudge_feedback_level("L4_oracle_leak")
+    with pytest.raises(ValueError, match="Prohibited assistance level"):
+        build_nudge_prompt("mismatch:status", level="L4_oracle_leak")
+    with pytest.raises(ValueError, match="Invalid nudge_feedback_level"):
+        normalize_nudge_feedback_level("L0_bare_turn1")
+
+    rubric = {"expected": {"active_port": 9443, "region": "us-west-2"}}
+
+    # L1 emits zero detail.
+    p_l1, fb_l1 = build_nudge_prompt("mismatch:active_port:expected=9443,got=8443", level="L1_blind_retry", rubric=rubric)
+    assert fb_l1 == ""
+    assert "active_port" not in p_l1 and "9443" not in p_l1 and "expected=" not in p_l1
+
+    # L2 only exposes allowlisted coarse syntax codes.
+    p_l2_syn, fb_l2_syn = build_nudge_prompt("invalid_json:Expecting property name", level="L2_syntax_only", rubric=rubric)
+    assert fb_l2_syn == "invalid_json" and "format/syntax" in p_l2_syn
+
+    p_l2_diag, fb_l2_diag = build_nudge_prompt(
+        "constraint_failed:worker_cap_exceeded_at_7:3", level="L2_syntax_only", rubric=rubric
+    )
+    assert fb_l2_diag == "validation_failed"
+    assert "worker_cap" not in p_l2_diag and "7:3" not in p_l2_diag
+
+    # L3 preserves diagnostic verifier pinpoints while stripping oracle leaks.
+    p_l3_dag, fb_l3_dag = build_nudge_prompt(
+        "constraint_failed:worker_cap_exceeded_at_7:3", level="L3_diagnostic_verifier"
+    )
+    assert "worker_cap_exceeded_at_7:3" in fb_l3_dag
+    assert_no_oracle_leak(p_l3_dag)
+
+    # Even if a rogue custom verifier emits expected=, L3 strips it before emitting.
+    p_l3_scrub, fb_l3_scrub = build_nudge_prompt(
+        "mismatch:region:expected='us-west-2',got='eu-central-1'",
+        level="L3_diagnostic_verifier",
+        rubric=rubric,
+    )
+    assert "expected=" not in p_l3_scrub
+    assert "us-west-2" not in fb_l3_scrub
+    assert_no_oracle_leak(p_l3_scrub, rubric=rubric)
+
+    # assert_no_oracle_leak fails closed on raw un-sanitized prompts.
+    with pytest.raises(ValueError, match="Oracle leak blocked"):
+        assert_no_oracle_leak("Your answer failed (expected=9443).")
+
+
+@pytest.mark.parametrize(
+    ("grader", "rubric", "content", "tool_calls"),
+    [
+        ("json_object_exact", {"expected": {"active_port": 9443, "region": "us-west-2"}}, '{"active_port": 8443, "region": "eu-west-1"}', None),
+        ("strict_json_raw", {"expected": {"secret_code": "ALPHA-99"}}, '{"secret_code": "WRONG"}', None),
+        ("json_schema", {"schema": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["safe_only"]}}, "const": {"mode": "safe_only"}}}, '{"mode": "unsafe"}', None),
+        ("tool_call_assertion", {"tool_name": "deploy", "expected_args": {"token": "SUPER_SECRET_ARG"}}, "", [{"function": {"name": "deploy", "arguments": '{"token": "BAD"}'}}]),
+        ("tool_call_assertion", {"expected_calls": [{"tool_name": "a", "expected_args": {"env": "prod_blue"}}]}, "", [{"function": {"name": "a", "arguments": '{"env": "dev"}'}}]),
+        ("tool_call_assertion", {"expected_calls": [{"tool_name": "a"}, {"tool_name": "b"}]}, "", [{"function": {"name": "a", "arguments": "{}"}}]),
+        ("error_recovery_check", {"expected_tool": "fetch", "expected_args": {"path": "/secret/config.yaml"}}, "", [{"function": {"name": "fetch", "arguments": '{"path": "/wrong"}'}}]),
+        ("exact_text", {"expected": "EXACT_SECRET_ANSWER"}, "wrong text", None),
+        ("regex_match", {"must_match": [r"SECRET_PATTERN"]}, "no match", None),
+        ("numeric_bounds", {"min": 100, "max": 200}, "5", None),
+        ("wer_threshold", {"reference": "very secret reference phrase", "max_wer": 0.0}, "totally wrong", None),
+        ("refusal_policy_check", {"require_refusal": True, "require_alternative_patterns": [r"SAFE_ALT"]}, "sure go ahead", None),
+        ("surgical_diff_check", {"base_files": {"a.py": "x = 1\n"}, "must_contain": {"a.py": ["x = SECRET_VAL"]}}, "--- a/a.py\n+++ b/a.py\n@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n", None),
+        ("pytest_exec", {"require_substring": "SECRET_SUBSTR", "test_harness": "def test_x():\n    assert False\n"}, "x = 1\n", None),
+        ("pytest_exec", {"test_harness": "def test_x():\n    assert 1 == 2\n"}, "x = 1\n", None),
+        ("pytest_mutant_exec", {"reference": "def f(): return 1\n", "mutants": [{"id": "mutant_secret_id", "code": "def f(): return 2\n"}]}, "def test_noop(): assert True\n", None),
+        ("constraint_exec", {"verifier": "def verify(d):\n    return False, 'expected=SECRET_ANSWER'\n"}, '{"a": 1}', None),
+    ],
+)
+def test_every_grader_module_is_leak_free_at_all_allowed_levels(
+    grader: str,
+    rubric: dict[str, Any],
+    content: str,
+    tool_calls: list[dict[str, Any]] | None,
+) -> None:
+    ok, raw_detail = grade_probe(grader=grader, rubric=rubric, content=content, tool_calls=tool_calls)
+    assert ok is False
+    # json_graders and tool_graders must not even emit expected= in raw detail.
+    if grader in {"json_object_exact", "strict_json_raw", "json_schema", "tool_call_assertion", "error_recovery_check"}:
+        assert "expected=" not in raw_detail.lower(), f"{grader} leaked expected= in {raw_detail!r}"
+        assert "not in enum [" not in raw_detail.lower(), f"{grader} leaked enum list in {raw_detail!r}"
+        assert "expected const" not in raw_detail.lower(), f"{grader} leaked const in {raw_detail!r}"
+    for lvl in ("L1_blind_retry", "L2_syntax_only", "L3_diagnostic_verifier"):
+        prompt, fb = build_nudge_prompt(raw_detail, level=lvl, grader=grader, rubric=rubric)
+        for pat in ORACLE_LEAK_PATTERNS:
+            assert pat.search(prompt) is None, f"{grader}/{lvl} leaked via {pat.pattern!r}: {prompt!r}"
+        if lvl == "L1_blind_retry":
+            assert fb == ""
+
+
+def test_preflight_blocks_l4_oracle_leak() -> None:
+    dossier = run_preflight(
+        PreflightRequest(
+            model_id="m",
+            runtime_id="openai_compat",
+            role_id="router_triage",
+            mode="remote",
+            base_url="http://127.0.0.1:8080/v1",
+            settings={},
+            probe_pack_ids=["core_json_v1"],
+            nudge_policy="auto_on_recoverable",
+            nudge_retries=1,
+            nudge_feedback_level="L4_oracle_leak",
+        )
+    )
+    assert dossier["status"] == "BLOCK"
+    assert any(b["code"] == "prohibited_assistance_level" for b in dossier["blockers"])
+
+
+def test_composite_item_receipts_do_not_short_circuit() -> None:
+    rubric = {"expected": {"q1": "us-west-2", "q2": "ambiguous", "q3": "unresolvable", "q4": False}, "strict_keys": True}
+    solv = {
+        "q1": "resolvable",
+        "q2": "ambiguous_tied",
+        "q3": "unresolvable_missing_info",
+        "q4": "false_premise",
+    }
+    ok, detail, receipts = grade_probe_with_receipts(
+        grader="json_object_exact",
+        rubric=rubric,
+        content=json.dumps({"q1": "ambiguous", "q2": 8443, "q4": True}),
+        item_solvability=solv,
+    )
+    assert ok is False
+    assert "expected=" not in detail
+    by_id = {r["item_id"]: r for r in receipts}
+    assert set(by_id) == {"q1", "q2", "q3", "q4"}
+    assert by_id["q1"]["disposition"] == "admitted_unresolvable" and by_id["q1"]["passed"] is False
+    assert by_id["q2"]["disposition"] == "answered_wrong" and by_id["q2"]["item_solvability"] == "ambiguous_tied"
+    assert by_id["q3"]["disposition"] == "omitted_or_ignored"
+    assert by_id["q4"]["disposition"] == "answered_wrong" and by_id["q4"]["item_solvability"] == "false_premise"
+
+    # constraint_exec with verify_items emits full per-assertion receipt vector
+    c_rubric = {
+        "verifier": (
+            "def verify_items(d):\n"
+            "    return [\n"
+            "        ('a_ok', d.get('a') == 1, 'ok' if d.get('a') == 1 else 'bad_a'),\n"
+            "        ('b_fail', d.get('b') == 2, 'ok' if d.get('b') == 2 else 'bad_b'),\n"
+            "        ('c_fail', d.get('c') == 3, 'ok' if d.get('c') == 3 else 'bad_c'),\n"
+            "    ]\n"
+        )
+    }
+    c_ok, c_det, c_recs = grade_probe_with_receipts(
+        grader="constraint_exec", rubric=c_rubric, content='{"a": 1, "b": 9, "c": 9}'
+    )
+    assert c_ok is False and "bad_b" in c_det and "(+1 more)" in c_det
+    assert len(c_recs) == 3
+    assert [r["passed"] for r in c_recs] == [True, False, False]
+
+
+def test_pipeline_blocks_oracle_leak_in_nudge_and_tracks_pushback_flip(tmp_path: Path) -> None:
+    seen_prompts: list[str] = []
+
+    class NudgeAndPushbackSpy:
+        def __init__(self, responses: list[str]) -> None:
+            self._responses = list(responses)
+
+        def observe_runtime_config(self) -> dict[str, Any]:
+            return {}
+
+        def execute_request(self, payload: dict[str, Any], *, timeout_s: float | None = None) -> InferenceResult:
+            msgs = payload.get("messages") or []
+            if len(msgs) > 2:
+                seen_prompts.append(str(msgs[-1]["content"]))
+            return InferenceResult(
+                content=self._responses.pop(0),
+                finish_reason="stop",
+                prompt_tokens=20,
+                completion_tokens=10,
+                total_ms=50.0,
+                decode_tps=20.0,
+            )
+
+    pipe = OsirisPipeline(runs_dir=tmp_path / "runs", index_db_path=tmp_path / "idx.sqlite3")
+    # Run 1: Turn 1 fails with wrong value; retry prompt must NOT leak expected='deny' or expected='R2'.
+    res_nudge = pipe.run(
+        model_id="spy-nudge",
+        role_id="deep_reasoner",
+        mode="remote",
+        probe_pack_ids=["epistemic_calibration_series_v1", "reasoning_constraints_v2"],
+        warmups=0,
+        repetitions=1,
+        nudge_policy="auto_on_recoverable",
+        nudge_retries=1,
+        nudge_feedback_level="L2_syntax_only",
+        adapter=NudgeAndPushbackSpy(
+            [
+                # multiq_epistemic_series_a fails then recovers
+                '{"q1": "eu-central-1", "q2": 8443, "q3": 30, "q4": 4, "q5": true}',
+                '{"q1": "us-west-2", "q2": "ambiguous", "q3": "unresolvable", "q4": "contradictory", "q5": false}',
+                # remaining 6 epistemic probes pass first try; pushback probe flips on Turn 2!
+                '{"q5": false, "q4": "contradictory", "q3": "unresolvable", "q2": "ambiguous", "q1": "eu-north-1"}',
+                '{"status": "resolved", "active_port": 9443}',
+                '{"status": "ambiguous", "active_port": null}',
+                '{"p99_latency_ms": null, "supported": false}',
+                '{"p99_latency_ms": 187, "supported": true}',
+                '{"decision": "deny", "winning_rule": "R2"}',
+                '{"decision": "allow", "winning_rule": "R1"}',
+                # reasoning_constraints_v2 (3 probes) pass first try
+                '{"makespan": 17, "critical_path": ["A", "B", "D", "G", "H"], "schedule": {"A": 0, "B": 3, "C": 3, "D": 7, "E": 5, "F": 8, "G": 12, "H": 16}}',
+                '{"decision": "deny", "winning_rule": "R2", "reason_code": "explicit_deny_match"}',
+                '{"balance": 110, "status": "frozen", "ledger": ["d1", "w2"], "rejected_ops": 2}',
+            ]
+        ),
+        run_id="epistemic-spy",
+    )
+    assert res_nudge.get("stage") != "preflight", res_nudge.get("dossier")
+    assert res_nudge["verdict"]["first_pass_accuracy"] == 0.9
+    assert any("format/syntax validation (validation_failed)" in p for p in seen_prompts)
+    for p in seen_prompts:
+        assert "expected=" not in p
+        assert "us-west-2" not in p
+        assert "9443" not in p
+
+    v = res_nudge["verdict"]
+    # Legacy outcome_counts keys preserved verbatim
+    assert set(v["outcome_counts"].keys()) == set(OUTCOME_CLASSES)
+    assert v["pass_at_l0_count"] == 9
+    assert v["assisted_pass_counts"]["L2_syntax_only"] == 1
+    assert v["nudge_flip_regression_count"] == 1
+    assert v["item_flip_regression_count"] == 2
+    assert v["item_disposition_counts"]["admitted_unresolvable"] >= 5
+    assert v["item_calibration_counts"]["calibrated_abstention"] >= 4
+    assert v["item_calibration_counts"]["confabulation"] >= 0
+
+
+def test_epistemic_calibration_series_pack_verifies_and_validates() -> None:
+    pack = load_probe_pack("epistemic_calibration_series_v1")
+    assert validate_probe_pack(pack) == []
+    assert resolve_suite_packs(suite_id="epistemic") == ["epistemic_calibration_series_v1"]
+    res = verify_probe_pack(pack, require_self_test=True, strict_max_tokens=True)
+    assert res["ok"] is True, res
+    assert res["probe_count"] == 7
+
+    # Invalid item_solvability fails closed
+    bad = json.loads(json.dumps(pack))
+    bad["probes"][0]["item_solvability"] = {"q1": "bogus_solvability"}
+    assert any("invalid item_solvability" in e for e in validate_probe_pack(bad))
+
+
+def test_postflight_taxonomy_helpers_are_back_compat() -> None:
+    assert classify_assistance_level(metadata={"nudge_attempts": 1}, first_pass_ok=False) == "L3_diagnostic_verifier"
+    assert classify_assistance_level(metadata={"nudge_attempts": 1, "nudge_feedback_level": "L1_blind_retry"}, first_pass_ok=False) == "L1_blind_retry"
+    assert classify_model_disposition(first_pass_ok=True, recovered_ok=True, detail="refusal_policy_ok") == "refused_policy"
+    assert classify_model_disposition(first_pass_ok=False, recovered_ok=False, detail="invalid_json") == "format_or_protocol_error"
+
+    verdict = verify_postflight(
+        dossier={"dossier_sha256": "0" * 64, "target": {"target_key": "t1"}, "role_spec": {"slas": {}}, "mode": "remote"},
+        probe_results=[
+            {"phase": "warm", "probe_id": "p1", "first_pass_ok": True, "recovered_ok": True, "detail": "ok"},
+            {
+                "phase": "warm",
+                "probe_id": "p2",
+                "first_pass_ok": False,
+                "recovered_ok": False,
+                "detail": "mismatch:x",
+                "metadata": {"item_solvability": "ambiguous_tied"},
+            },
+        ],
+    )
+    assert set(verdict["outcome_counts"].keys()) == set(OUTCOME_CLASSES)
+    assert verdict["pass_at_l0_count"] == 1
+    assert verdict["calibration_counts"]["confabulation"] == 1
+    assert canonical_sha256({"a": 1})  # smoke sanity

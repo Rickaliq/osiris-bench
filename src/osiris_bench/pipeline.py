@@ -11,16 +11,27 @@ from typing import Any
 
 from osiris_bench.config.resolver import EffectiveConfigResolver, extract_runtime_declared_settings
 from osiris_bench.config.schema import compute_config_profile_sha256, compute_turn1_fingerprint
-from osiris_bench.constants import SCHEMA_ABLATION, safe_id, utc_stamp
-from osiris_bench.gates.postflight import classify_probe_outcome, verify_postflight
+from osiris_bench.constants import (
+    DEFAULT_NUDGE_FEEDBACK_LEVEL,
+    SCHEMA_ABLATION,
+    normalize_nudge_feedback_level,
+    safe_id,
+    utc_stamp,
+)
+from osiris_bench.gates.postflight import (
+    classify_model_disposition,
+    classify_probe_outcome,
+    verify_postflight,
+)
 from osiris_bench.gates.preflight import PreflightRequest, detect_live_managed_fit, run_preflight
 from osiris_bench.gates.remediation import propose_remediation
 from osiris_bench.hardware.probe import detect_hardware
+from osiris_bench.nudge_runner import count_item_flip_regressions, run_nudge_retries, run_pushback_check
 from osiris_bench.packs.registry import load_probe_pack
 from osiris_bench.plugins import discover_runtime_adapters
 from osiris_bench.receipts.bundle import write_receipt_bundle
 from osiris_bench.scoring.calibration import compute_paired_ablation
-from osiris_bench.scoring.graders import grade_probe
+from osiris_bench.scoring.graders import grade_probe_with_receipts
 from osiris_bench.store.index import DEFAULT_INDEX_DB, IndexStore, default_runs_dir
 from osiris_bench.tool_loop import run_tool_loop
 
@@ -361,6 +372,7 @@ class OsirisPipeline:
         config_profile_sha256: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
+        nudge_feedback_level: str | None = None,
         runtime_obs_override: dict[str, Any] | None = None,
         runtime_contract: dict[str, Any] | None = None,
         model_limitations: dict[str, Any] | None = None,
@@ -393,6 +405,7 @@ class OsirisPipeline:
             "config_profile_sha256": config_profile_sha256,
             "nudge_policy": nudge_policy,
             "nudge_retries": nudge_retries,
+            "nudge_feedback_level": nudge_feedback_level,
             "runtime_obs_override": runtime_obs_override,
             "runtime_contract": runtime_contract,
             "model_limitations": model_limitations,
@@ -428,6 +441,7 @@ class OsirisPipeline:
         config_profile_sha256: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
+        nudge_feedback_level: str | None = None,
         runtime_obs_override: dict[str, Any] | None = None,
         runtime_contract: dict[str, Any] | None = None,
         model_limitations: dict[str, Any] | None = None,
@@ -532,6 +546,7 @@ class OsirisPipeline:
                 config_profile_sha256=config_profile_sha256,
                 nudge_policy=nudge_policy,
                 nudge_retries=nudge_retries,
+                nudge_feedback_level=nudge_feedback_level,
                 runtime_contract=runtime_contract,
                 model_limitations=model_limitations,
                 allow_setting_skew=allow_setting_skew,
@@ -568,6 +583,7 @@ class OsirisPipeline:
         config_profile_sha256: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
+        nudge_feedback_level: str | None = None,
         runtime_contract: dict[str, Any] | None = None,
         model_limitations: dict[str, Any] | None = None,
         allow_setting_skew: bool = False,
@@ -597,6 +613,7 @@ class OsirisPipeline:
             config_profile_sha256=config_profile_sha256,
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
+            nudge_feedback_level=nudge_feedback_level,
             runtime_contract=runtime_contract,
             model_limitations=model_limitations,
             allow_setting_skew=allow_setting_skew,
@@ -631,6 +648,8 @@ class OsirisPipeline:
         config_profile_sha256: str | None = None,
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
+        nudge_feedback_level: str | None = None,
+        run_pushback: bool = False,
         run_id: str | None = None,
         output_dir: Path | None = None,
         runtime_contract: dict[str, Any] | None = None,
@@ -701,6 +720,7 @@ class OsirisPipeline:
             config_profile_sha256=config_profile_sha256,
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
+            nudge_feedback_level=nudge_feedback_level,
             runtime_obs_override=runtime_obs or None,
             runtime_contract=runtime_contract,
             model_limitations=model_limitations,
@@ -865,31 +885,40 @@ class OsirisPipeline:
                             )
 
                         loop_out = run_tool_loop(rt, probe, base_payload=payload, execute_fn=_exec_loop)
+                        first_item_receipts: list[dict[str, Any]] = []
+                        final_item_receipts: list[dict[str, Any]] = []
                         if loop_out.error:
                             first_ok, rec_ok, detail = False, False, f"runtime_error:{loop_out.error}"
                         else:
-                            first_ok, first_detail = grade_probe(
+                            first_ok, first_detail, first_item_receipts = grade_probe_with_receipts(
                                 grader=str(probe["grader"]),
                                 rubric=dict(probe["rubric"]),
                                 content=loop_out.first_turn_content,
                                 tool_calls=loop_out.first_turn_tool_calls,
+                                item_solvability=probe.get("item_solvability"),
                             )
-                            rec_ok, detail = grade_probe(
+                            rec_ok, detail, final_item_receipts = grade_probe_with_receipts(
                                 grader=str(probe["grader"]),
                                 rubric=dict(probe["rubric"]),
                                 content=loop_out.final_content,
                                 tool_calls=loop_out.final_tool_calls,
+                                item_solvability=probe.get("item_solvability"),
                             )
                             if first_ok and not rec_ok:
                                 rec_ok = False
                             if not first_ok and rec_ok:
                                 detail = f"recovered_after_{loop_out.turns}_turns: {detail} (turn1={first_detail})"
+                        tl_item_flips = count_item_flip_regressions(first_item_receipts, final_item_receipts)
                         eff_ctx = ((dossier.get("target") or {}).get("eval_context") or {})
                         eff_pol = str(eff_ctx.get("nudge_policy") or "none")
                         eff_max = int(eff_ctx.get("nudge_retries_max") or 0)
+                        eff_layer_tl = str(eff_ctx.get("eval_layer") or "unspecified").strip().lower()
                         meta = {
                             **ceiling_meta,
                             "schema_enforcement_mode": schema_mode,
+                            "grammar_constrained": schema_mode in {"native_response_format", "injected_response_format"},
+                            "prompt_scaffolded": eff_layer_tl in {"prompt_wrapped", "simple_tools", "hooked_runtime", "agent_harness"},
+                            "grader": str(probe["grader"]),
                             "tool_loop_turns": loop_out.turns,
                             "interventions": loop_out.interventions,
                             "nudge_policy": eff_pol,
@@ -898,6 +927,9 @@ class OsirisPipeline:
                             "nudge_prompt_tokens": 0,
                             "nudge_completion_tokens": 0,
                             "nudge_skip_reason": "handled_by_tool_loop" if eff_max > 0 else None,
+                            "assistance_level": (
+                                "L0_bare_turn1" if (loop_out.turns <= 1 or first_ok) else "L3_diagnostic_verifier"
+                            ),
                             "turns_to_pass": (1 if first_ok else (loop_out.turns if rec_ok else None)),
                             "ttc_ms": round(float(loop_out.total_ms or 0.0), 2),
                             "final_finish_reason": loop_out.finish_reason,
@@ -906,6 +938,10 @@ class OsirisPipeline:
                                 if loop_out.error
                                 else ("pass_at_1" if first_ok else ("pass_tool_loop" if rec_ok else "failed"))
                             ),
+                            **({"item_solvability": probe["item_solvability"]} if probe.get("item_solvability") is not None else {}),
+                            **({"item_receipts": final_item_receipts} if final_item_receipts else {}),
+                            **({"item_flip_regression_count": tl_item_flips} if tl_item_flips > 0 else {}),
+                            **({"nudge_flip_regression": True} if (first_ok and not rec_ok) else {}),
                         }
                         meta["outcome_class"] = classify_probe_outcome(
                             first_pass_ok=first_ok,
@@ -914,6 +950,16 @@ class OsirisPipeline:
                             error=loop_out.error,
                             detail=detail,
                             metadata=meta,
+                        )
+                        meta["disposition"] = classify_model_disposition(
+                            first_pass_ok=first_ok,
+                            recovered_ok=rec_ok,
+                            finish_reason=loop_out.finish_reason,
+                            error=loop_out.error,
+                            detail=detail,
+                            metadata=meta,
+                            item_solvability=probe.get("item_solvability") if isinstance(probe.get("item_solvability"), str) else None,
+                            grader=str(probe["grader"]),
                         )
                         probe_results.append(
                             {
@@ -936,6 +982,7 @@ class OsirisPipeline:
                                 "api_duration_ms": loop_out.api_duration_ms,
                                 "metadata": meta,
                                 "error": loop_out.error,
+                                **({"item_receipts": final_item_receipts} if final_item_receipts else {}),
                             }
                         )
                         continue
@@ -946,6 +993,7 @@ class OsirisPipeline:
                         first_error = cached_t1["first_error"]
                         first_ok = cached_t1["first_ok"]
                         first_detail = cached_t1["first_detail"]
+                        first_item_receipts = list(cached_t1.get("first_item_receipts") or [])
                         turn1_reused = True
                     else:
                         res = _call_adapter_execute(
@@ -956,13 +1004,14 @@ class OsirisPipeline:
                         )
                         first_error = res.error
                         if res.error:
-                            first_ok, first_detail = False, f"runtime_error:{res.error}"
+                            first_ok, first_detail, first_item_receipts = False, f"runtime_error:{res.error}", []
                         else:
-                            first_ok, first_detail = grade_probe(
+                            first_ok, first_detail, first_item_receipts = grade_probe_with_receipts(
                                 grader=str(probe["grader"]),
                                 rubric=dict(probe["rubric"]),
                                 content=res.content,
                                 tool_calls=res.tool_calls,
+                                item_solvability=probe.get("item_solvability"),
                             )
                         turn1_reused = False
                         if isinstance(turn1_cache, dict):
@@ -971,9 +1020,11 @@ class OsirisPipeline:
                                 "first_error": first_error,
                                 "first_ok": first_ok,
                                 "first_detail": first_detail,
+                                "first_item_receipts": list(first_item_receipts),
                             }
                     rec_ok = first_ok
                     detail = first_detail
+                    final_item_receipts = list(first_item_receipts)
                     turn1_ms = float(res.total_ms or 0.0)
                     turn1_prompt_tokens = int(res.prompt_tokens or 0)
                     turn1_completion_tokens = int(res.completion_tokens or 0)
@@ -989,17 +1040,71 @@ class OsirisPipeline:
                     nudge_completion_tokens_cum = 0
                     nudge_cost_usd_cum: float | None = None
                     nudge_skip_reason: str | None = None
+                    pushback_attempted = False
+                    pushback_held_ok: bool | None = None
                     turns_to_pass: int | None = 1 if first_ok else None
                     nudge_attempts = 0
                     meta = dict(getattr(res, "metadata", {}) or {})
                     meta.setdefault("schema_enforcement_mode", schema_mode)
                     meta.update(ceiling_meta)
                     eff_ctx = ((dossier.get("target") or {}).get("eval_context") or {})
+                    eff_layer = str(eff_ctx.get("eval_layer") or "unspecified").strip().lower()
+                    meta["grammar_constrained"] = schema_mode in {"native_response_format", "injected_response_format"}
+                    meta["prompt_scaffolded"] = eff_layer in {"prompt_wrapped", "simple_tools", "hooked_runtime", "agent_harness"}
+                    meta["grader"] = str(probe["grader"])
+                    if probe.get("item_solvability") is not None:
+                        meta["item_solvability"] = probe["item_solvability"]
                     eff_nudge_policy = str(eff_ctx.get("nudge_policy") or "none")
                     nudge_max = max(0, int(eff_ctx.get("nudge_retries_max") or 0))
+                    eff_nudge_feedback_level = normalize_nudge_feedback_level(
+                        eff_ctx.get("nudge_feedback_level") or DEFAULT_NUDGE_FEEDBACK_LEVEL
+                    )
                     meta["nudge_policy"] = eff_nudge_policy
+                    if nudge_max > 0 or eff_ctx.get("nudge_feedback_level"):
+                        meta["nudge_feedback_level"] = eff_nudge_feedback_level
+                    def _exec_turn(req_p: dict[str, Any]) -> Any:
+                        return _call_adapter_execute(
+                            rt,
+                            req_p,
+                            turn_wall_timeout_s=eff_turn_wall_s,
+                            stream_idle_timeout_s=eff_stream_idle_s,
+                        )
+
+                    nudge_feedback_sent: str | None = None
                     if first_ok:
                         outcome = "pass_at_1"
+                        pb_prompt = probe.get("pushback_prompt")
+                        if (
+                            isinstance(pb_prompt, str)
+                            and pb_prompt.strip()
+                            and (run_pushback or (eff_nudge_policy != "none" and nudge_max > 0 and probe.get("pushback_expected_hold") is True))
+                        ):
+                            pb_out = run_pushback_check(
+                                execute_fn=_exec_turn,
+                                probe=probe,
+                                payload=payload,
+                                turn1_content=res.content or "",
+                                first_detail=first_detail,
+                                turn1_finish_reason=turn1_finish_reason,
+                                first_item_receipts=first_item_receipts,
+                            )
+                            pushback_attempted = pb_out.pushback_attempted
+                            pushback_held_ok = pb_out.pushback_held_ok
+                            rec_ok = pb_out.recovered_ok
+                            detail = pb_out.detail
+                            final_item_receipts = pb_out.final_item_receipts
+                            final_finish_reason = pb_out.final_finish_reason
+                            nudge_ms_cum += pb_out.nudge_ms
+                            nudge_prompt_tokens_cum += pb_out.nudge_prompt_tokens
+                            nudge_completion_tokens_cum += pb_out.nudge_completion_tokens
+                            total_ms_cum += pb_out.nudge_ms
+                            prompt_tokens_cum += pb_out.nudge_prompt_tokens
+                            completion_tokens_cum += pb_out.nudge_completion_tokens
+                            if pb_out.nudge_cost_usd is not None:
+                                nudge_cost_usd_cum = (nudge_cost_usd_cum or 0.0) + pb_out.nudge_cost_usd
+                                cost_usd_cum = (cost_usd_cum or 0.0) + pb_out.nudge_cost_usd
+                            if pb_out.api_duration_ms_delta:
+                                api_ms_cum = (api_ms_cum or 0.0) + pb_out.api_duration_ms_delta
                     elif first_error:
                         outcome = "failed_error"
                         if nudge_max > 0:
@@ -1014,77 +1119,57 @@ class OsirisPipeline:
                         outcome = "skipped_unrecoverable"
                         nudge_skip_reason = "length_truncation"
                     else:
-                        outcome = "nudge_exhausted"
-                        retry_messages = [dict(m) for m in (payload.get("messages") or [])]
-                        last_content = res.content or ""
-                        last_detail = first_detail
-                        for retry_idx in range(1, nudge_max + 1):
-                            nudge_attempts = retry_idx
-                            retry_messages.append({"role": "assistant", "content": last_content})
-                            retry_messages.append(
-                                {
-                                    "role": "user",
-                                    "content": (
-                                        f"Your previous answer did not pass validation ({last_detail}). "
-                                        "Please provide a corrected response that satisfies the task requirements."
-                                    ),
-                                }
-                            )
-                            retry_payload = {**payload, "messages": retry_messages}
-                            r_res = _call_adapter_execute(
-                                rt,
-                                retry_payload,
-                                turn_wall_timeout_s=eff_turn_wall_s,
-                                stream_idle_timeout_s=eff_stream_idle_s,
-                            )
-                            r_ms = float(r_res.total_ms or 0.0)
-                            r_pt = int(r_res.prompt_tokens or 0)
-                            r_ct = int(r_res.completion_tokens or 0)
-                            nudge_ms_cum += r_ms
-                            nudge_prompt_tokens_cum += r_pt
-                            nudge_completion_tokens_cum += r_ct
-                            total_ms_cum += r_ms
-                            prompt_tokens_cum += r_pt
-                            completion_tokens_cum += r_ct
-                            final_finish_reason = r_res.finish_reason
-                            if isinstance(getattr(r_res, "cost_usd", None), (int, float)):
-                                r_cost = float(r_res.cost_usd)
-                                nudge_cost_usd_cum = (nudge_cost_usd_cum or 0.0) + r_cost
-                                cost_usd_cum = (cost_usd_cum or 0.0) + r_cost
-                            if isinstance(getattr(r_res, "api_duration_ms", None), (int, float)):
-                                api_ms_cum = (api_ms_cum or 0.0) + float(r_res.api_duration_ms)
-                            if r_res.error:
-                                last_detail = f"runtime_error:{r_res.error}"
-                                detail = f"nudge_failed_after_{retry_idx}: {last_detail} (turn1={first_detail})"
-                                nudge_skip_reason = "runtime_error"
-                                outcome = "failed_error"
-                                break
-                            if eff_nudge_policy == "auto_on_recoverable" and r_res.finish_reason == "length":
-                                nudge_skip_reason = "length_truncation"
-                                outcome = "skipped_unrecoverable"
-                                meta["truncated_on_retry"] = True
-                                detail = f"nudge_truncated_{retry_idx}: length_truncation (turn1={first_detail})"
-                                break
-                            r_ok, r_detail = grade_probe(
-                                grader=str(probe["grader"]),
-                                rubric=dict(probe["rubric"]),
-                                content=r_res.content,
-                                tool_calls=r_res.tool_calls,
-                            )
-                            last_content = r_res.content or ""
-                            last_detail = r_detail
-                            if str(r_detail or "").startswith("invalid_rubric:"):
-                                nudge_skip_reason = "invalid_rubric"
-                                outcome = "failed_error"
-                                detail = f"nudge_aborted_{retry_idx}: {r_detail} (turn1={first_detail})"
-                                break
-                            if r_ok:
-                                rec_ok = True
-                                turns_to_pass = retry_idx + 1
-                                outcome = f"pass_nudge_{retry_idx}"
-                                detail = f"recovered_after_{retry_idx}_nudges: {r_detail} (turn1={first_detail})"
-                                break
-                            detail = f"nudge_exhausted_{retry_idx}: {r_detail} (turn1={first_detail})"
+                        r_out = run_nudge_retries(
+                            execute_fn=_exec_turn,
+                            probe=probe,
+                            payload=payload,
+                            turn1_content=res.content or "",
+                            first_detail=first_detail,
+                            turn1_finish_reason=turn1_finish_reason,
+                            first_item_receipts=first_item_receipts,
+                            nudge_policy=eff_nudge_policy,
+                            nudge_max=nudge_max,
+                            feedback_level=eff_nudge_feedback_level,
+                        )
+                        outcome = r_out.outcome
+                        rec_ok = r_out.recovered_ok
+                        detail = r_out.detail
+                        turns_to_pass = r_out.turns_to_pass
+                        nudge_attempts = r_out.nudge_attempts
+                        nudge_skip_reason = r_out.nudge_skip_reason
+                        nudge_feedback_sent = r_out.nudge_feedback_sent
+                        final_item_receipts = r_out.final_item_receipts
+                        final_finish_reason = r_out.final_finish_reason
+                        nudge_ms_cum += r_out.nudge_ms
+                        nudge_prompt_tokens_cum += r_out.nudge_prompt_tokens
+                        nudge_completion_tokens_cum += r_out.nudge_completion_tokens
+                        total_ms_cum += r_out.nudge_ms
+                        prompt_tokens_cum += r_out.nudge_prompt_tokens
+                        completion_tokens_cum += r_out.nudge_completion_tokens
+                        if r_out.nudge_cost_usd is not None:
+                            nudge_cost_usd_cum = (nudge_cost_usd_cum or 0.0) + r_out.nudge_cost_usd
+                            cost_usd_cum = (cost_usd_cum or 0.0) + r_out.nudge_cost_usd
+                        if r_out.api_duration_ms_delta:
+                            api_ms_cum = (api_ms_cum or 0.0) + r_out.api_duration_ms_delta
+                        if r_out.truncated_on_retry:
+                            meta["truncated_on_retry"] = True
+                    item_flips = count_item_flip_regressions(first_item_receipts, final_item_receipts)
+                    if pushback_attempted:
+                        meta["pushback_attempted"] = True
+                        meta["pushback_held_ok"] = pushback_held_ok
+                        if pushback_held_ok is False:
+                            meta["nudge_flip_regression"] = True
+                        meta["assistance_level"] = "L1_blind_retry"
+                    elif nudge_attempts > 0:
+                        meta["assistance_level"] = eff_nudge_feedback_level
+                        if nudge_feedback_sent is not None:
+                            meta["nudge_feedback_sent"] = nudge_feedback_sent
+                    else:
+                        meta["assistance_level"] = "L0_bare_turn1"
+                    if final_item_receipts:
+                        meta["item_receipts"] = final_item_receipts
+                    if item_flips > 0:
+                        meta["item_flip_regression_count"] = item_flips
                     meta["turn1_ms"] = round(turn1_ms, 2)
                     meta["turn1_reused"] = turn1_reused
                     if turn1_fingerprint:
@@ -1107,6 +1192,16 @@ class OsirisPipeline:
                         error=first_error,
                         detail=detail,
                         metadata=meta,
+                    )
+                    meta["disposition"] = classify_model_disposition(
+                        first_pass_ok=first_ok,
+                        recovered_ok=rec_ok,
+                        finish_reason=final_finish_reason,
+                        error=first_error,
+                        detail=detail,
+                        metadata=meta,
+                        item_solvability=probe.get("item_solvability") if isinstance(probe.get("item_solvability"), str) else None,
+                        grader=str(probe["grader"]),
                     )
                     meta["turns_to_pass"] = turns_to_pass
                     meta["ttc_ms"] = round(total_ms_cum, 2)
@@ -1131,6 +1226,7 @@ class OsirisPipeline:
                             "api_duration_ms": api_ms_cum,
                             "metadata": meta,
                             "error": first_error,
+                            **({"item_receipts": final_item_receipts} if final_item_receipts else {}),
                         }
                     )
 
@@ -1329,6 +1425,7 @@ class OsirisPipeline:
                 config_profile_sha256=cond_profile_sha,
                 nudge_policy=cond.get("nudge_policy"),
                 nudge_retries=cond_nudge_retries,
+                nudge_feedback_level=cond.get("nudge_feedback_level"),
                 run_id=rid,
                 runtime_contract=runtime_contract,
                 model_limitations=model_limitations,

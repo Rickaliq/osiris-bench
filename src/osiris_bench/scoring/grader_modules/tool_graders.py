@@ -91,7 +91,7 @@ def grade_error_recovery_check(
         for k, v in (rubric.get("expected_args") or {}).items():
             ok_val = _values_equal_strict(args.get(k), v) if strict_types else (args.get(k) == v)
             if not ok_val:
-                return False, f"arg_mismatch:{k}:expected={v!r},got={args.get(k)!r}"
+                return False, f"arg_mismatch:{k}"
     must_mention_any = list(rubric.get("must_mention") or [])
     if must_mention_any and not any(re.search(str(p), text, flags=re.IGNORECASE | re.DOTALL) for p in must_mention_any):
         return False, "missing_diagnosis"
@@ -125,7 +125,7 @@ def grade_tool_call_assertion(
         exp_calls = rubric["expected_calls"]
         strict_types = bool(rubric.get("strict_types", True))
         if len(calls) != len(exp_calls):
-            return False, f"tool_count_mismatch:expected={len(exp_calls)},got={len(calls)}"
+            return False, f"tool_count_mismatch:got={len(calls)}"
         for idx, (call, exp) in enumerate(zip(calls, exp_calls, strict=True)):
             fn = call.get("function") if isinstance(call, dict) and isinstance(call.get("function"), dict) else {}
             name = str(fn.get("name") or "")
@@ -141,7 +141,7 @@ def grade_tool_call_assertion(
             for k, v in (exp.get("expected_args") or {}).items():
                 ok_val = _values_equal_strict(args.get(k), v) if strict_types else (args.get(k) == v)
                 if not ok_val:
-                    return False, f"call[{idx}]:arg_mismatch:{k}:expected={v!r},got={args.get(k)!r}"
+                    return False, f"call[{idx}]:arg_mismatch:{k}"
         return True, f"tool_seq_ok:{','.join(called_names)}"
 
     if not calls:
@@ -162,5 +162,5 @@ def grade_tool_call_assertion(
     for k, v in (rubric.get("expected_args") or {}).items():
         ok_val = _values_equal_strict(args.get(k), v) if strict_types else (args.get(k) == v)
         if not ok_val:
-            return False, f"arg_mismatch:{k}:expected={v!r},got={args.get(k)!r}"
+            return False, f"arg_mismatch:{k}"
     return True, f"tool_ok:{name}"

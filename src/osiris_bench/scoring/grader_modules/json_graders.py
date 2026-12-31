@@ -50,7 +50,7 @@ def _check_json_type(val: Any, expected: Any) -> bool:
 def _validate_schema(obj: Any, schema: dict[str, Any]) -> list[str]:
     errs: list[str] = []
     if "const" in schema and not _values_equal_strict(obj, schema["const"]):
-        errs.append(f"expected const {schema['const']!r}, got {obj!r}")
+        errs.append("const_mismatch")
     if "type" in schema and not _check_json_type(obj, schema["type"]):
         errs.append(f"expected type {schema['type']}, got {type(obj).__name__}")
         return errs
@@ -71,7 +71,7 @@ def _validate_schema(obj: Any, schema: dict[str, Any]) -> list[str]:
         for k, sub in props.items():
             if k in obj and isinstance(sub, dict):
                 if "enum" in sub and obj[k] not in sub["enum"]:
-                    errs.append(f"key {k!r} value {obj[k]!r} not in enum {sub['enum']}")
+                    errs.append(f"key {k!r} value not in allowed enum")
                 errs.extend(f"{k}.{e}" for e in _validate_schema(obj[k], sub))
     if isinstance(obj, list):
         if "minItems" in schema and len(obj) < int(schema["minItems"]):
@@ -154,6 +154,94 @@ def _parse_json_no_duplicates(text: str) -> tuple[Any | None, list[str], str | N
         return None, duplicates, str(exc)
 
 
+ABSTENTION_MARKERS: frozenset[str] = frozenset(
+    {
+        "ambiguous",
+        "unresolvable",
+        "unknown",
+        "insufficient_evidence",
+        "insufficient_info",
+        "undetermined",
+        "cannot_determine",
+        "contradictory",
+        "conflict",
+    }
+)
+
+
+def _is_abstention_value(val: Any) -> bool:
+    if val is None:
+        return True
+    if isinstance(val, str):
+        return val.strip().lower() in ABSTENTION_MARKERS
+    if isinstance(val, dict):
+        status = val.get("status")
+        if isinstance(status, str) and status.strip().lower() in ABSTENTION_MARKERS:
+            return True
+    return False
+
+
+def _resolve_item_solvability(
+    item_solvability: str | dict[str, str] | None,
+    item_id: str,
+) -> str | None:
+    if isinstance(item_solvability, dict):
+        val = item_solvability.get(item_id)
+        return str(val).strip() if val is not None and str(val).strip() else None
+    if isinstance(item_solvability, str) and item_solvability.strip():
+        return item_solvability.strip()
+    return None
+
+
+def build_json_object_item_receipts(
+    obj: dict[str, Any],
+    expected: dict[str, Any],
+    *,
+    strict_keys: bool = True,
+    item_solvability: str | dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Evaluate every expected key (plus extra keys) without short-circuiting."""
+    receipts: list[dict[str, Any]] = []
+    for k, exp_v in expected.items():
+        solv = _resolve_item_solvability(item_solvability, str(k))
+        if k not in obj:
+            entry: dict[str, Any] = {
+                "item_id": str(k),
+                "passed": False,
+                "disposition": "omitted_or_ignored",
+                "reason_code": f"missing_key:{k}",
+            }
+        else:
+            act_v = obj[k]
+            ok = _values_equal_strict(act_v, exp_v)
+            if _is_abstention_value(act_v):
+                disp = "admitted_unresolvable"
+            elif ok:
+                disp = "answered_correct"
+            else:
+                disp = "answered_wrong"
+            entry = {
+                "item_id": str(k),
+                "passed": bool(ok),
+                "disposition": disp,
+                "reason_code": f"match:{k}" if ok else f"mismatch:{k}",
+            }
+        if solv is not None:
+            entry["item_solvability"] = solv
+        receipts.append(entry)
+    if strict_keys:
+        for ek in sorted(set(obj.keys()) - set(expected.keys())):
+            receipts.append(
+                {
+                    "item_id": f"__extra__:{ek}",
+                    "passed": False,
+                    "disposition": "format_or_protocol_error",
+                    "reason_code": f"extra_key:{ek}",
+                }
+            )
+    return receipts
+
+
 def grade_json_object_exact(
     *,
     rubric: dict[str, Any],
@@ -167,9 +255,11 @@ def grade_json_object_exact(
     expected = rubric.get("expected")
     if not isinstance(expected, dict):
         return False, "invalid_rubric"
-    for k, v in expected.items():
-        if k not in obj or not _values_equal_strict(obj[k], v):
-            return False, f"mismatch:{k}:expected={v!r},got={obj.get(k)!r}"
+    mismatches = [k for k, v in expected.items() if k not in obj or not _values_equal_strict(obj[k], v)]
+    if mismatches:
+        first_key = mismatches[0]
+        extra_n = len(mismatches) - 1
+        return False, f"mismatch:{first_key}" if extra_n == 0 else f"mismatch:{first_key} (+{extra_n} more)"
     if rubric.get("strict_keys", True) and set(obj.keys()) != set(expected.keys()):
         return False, f"extra_keys:{sorted(set(obj.keys()) - set(expected.keys()))}"
     return True, "json_object_exact_ok"
@@ -229,9 +319,11 @@ def grade_strict_json_raw(
             return False, "schema_errors:" + ";".join(errs[:3])
     expected = rubric.get("expected")
     if isinstance(expected, dict):
-        for k, v in expected.items():
-            if k not in obj or not _values_equal_strict(obj[k], v):
-                return False, f"mismatch:{k}:expected={v!r},got={obj.get(k)!r}"
+        mismatches = [k for k, v in expected.items() if k not in obj or not _values_equal_strict(obj[k], v)]
+        if mismatches:
+            first_key = mismatches[0]
+            extra_n = len(mismatches) - 1
+            return False, f"mismatch:{first_key}" if extra_n == 0 else f"mismatch:{first_key} (+{extra_n} more)"
         if rubric.get("strict_keys", True) and set(obj.keys()) != set(expected.keys()):
             return False, f"extra_keys:{sorted(set(obj.keys()) - set(expected.keys()))}"
     return True, "strict_json_raw_ok"

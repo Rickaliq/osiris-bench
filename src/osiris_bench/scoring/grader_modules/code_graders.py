@@ -189,3 +189,140 @@ def grade_constraint_exec(
     if proc.returncode != 0:
         return False, f"constraint_failed:{msg}"
     return True, f"constraint_ok:{msg}"
+
+
+def build_constraint_exec_receipts(
+    *,
+    rubric: dict[str, Any],
+    content: str = "",
+    item_solvability: str | dict[str, str] | None = None,
+) -> tuple[bool, str, list[dict[str, Any]]]:
+    """Grade ``constraint_exec`` and emit per-assertion receipt vectors.
+
+    When a verifier defines ``verify_items(data)``, all returned assertions are
+    recorded without short-circuiting. Legacy verifiers defining only ``verify(data)``
+    remain unchanged and produce a single receipt entry (plus schema errors if any).
+    """
+    obj = extract_json_object(content)
+    if obj is None:
+        return False, "invalid_json", [
+            {
+                "item_id": "payload",
+                "passed": False,
+                "disposition": "format_or_protocol_error",
+                "reason_code": "invalid_json",
+            }
+        ]
+    if isinstance(rubric.get("schema"), dict):
+        errs = _validate_schema(obj, rubric["schema"])
+        if errs:
+            receipts = [
+                {
+                    "item_id": f"schema[{idx}]",
+                    "passed": False,
+                    "disposition": "format_or_protocol_error",
+                    "reason_code": str(err)[:120],
+                }
+                for idx, err in enumerate(errs)
+            ]
+            return False, "schema_errors:" + ";".join(errs[:3]), receipts
+    verifier = str(rubric.get("verifier") or "")
+    if not verifier:
+        return False, "missing_verifier", [
+            {
+                "item_id": "verifier",
+                "passed": False,
+                "disposition": "failed_infra",
+                "reason_code": "missing_verifier",
+            }
+        ]
+    if "def verify_items(" not in verifier:
+        ok, detail = grade_constraint_exec(rubric=rubric, content=content)
+        solv = item_solvability if isinstance(item_solvability, str) else None
+        entry: dict[str, Any] = {
+            "item_id": "constraint_verify",
+            "passed": bool(ok),
+            "disposition": "answered_correct" if ok else "answered_wrong",
+            "reason_code": detail,
+        }
+        if solv:
+            entry["item_solvability"] = solv
+        return ok, detail, [entry]
+
+    timeout_s = int(rubric.get("timeout_s") or 10)
+    payload_json = json.dumps(obj)
+    script = (
+        "import json, sys\n"
+        f"DATA = json.loads({payload_json!r})\n"
+        f"{verifier}\n"
+        "raw_items = verify_items(DATA)\n"
+        "norm = []\n"
+        "for idx, entry in enumerate(raw_items or []):\n"
+        "    if isinstance(entry, dict):\n"
+        "        norm.append({'item_id': str(entry.get('item_id') or f'c{idx}'), 'passed': bool(entry.get('passed')), 'reason_code': str(entry.get('reason_code') or '')[:120]})\n"
+        "    else:\n"
+        "        iid, iok, imsg = entry[0], entry[1], entry[2] if len(entry) > 2 else ''\n"
+        "        norm.append({'item_id': str(iid), 'passed': bool(iok), 'reason_code': str(imsg)[:120]})\n"
+        "all_ok = bool(norm) and all(x['passed'] for x in norm)\n"
+        "print(json.dumps({'ok': all_ok, 'items': norm}))\n"
+        "sys.exit(0 if all_ok else 2)\n"
+    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "constraint_timeout", [
+            {
+                "item_id": "constraint_verify",
+                "passed": False,
+                "disposition": "failed_turn_timeout",
+                "reason_code": "constraint_timeout",
+            }
+        ]
+    try:
+        parsed = json.loads((proc.stdout or "").strip().splitlines()[-1])
+        raw_items = parsed.get("items") or []
+    except Exception:
+        msg = (proc.stdout.strip() or proc.stderr.strip() or "constraint_check").splitlines()[-1][:120]
+        return False, f"constraint_failed:{msg}", [
+            {
+                "item_id": "constraint_verify",
+                "passed": False,
+                "disposition": "answered_wrong",
+                "reason_code": f"constraint_failed:{msg}",
+            }
+        ]
+    receipts: list[dict[str, Any]] = []
+    failed_codes: list[str] = []
+    for item in raw_items:
+        iid = str(item.get("item_id") or "")
+        iok = bool(item.get("passed"))
+        rcode = str(item.get("reason_code") or ("ok" if iok else "failed"))
+        solv = (
+            item_solvability.get(iid)
+            if isinstance(item_solvability, dict)
+            else (item_solvability if isinstance(item_solvability, str) else None)
+        )
+        entry = {
+            "item_id": iid,
+            "passed": iok,
+            "disposition": "answered_correct" if iok else "answered_wrong",
+            "reason_code": rcode,
+        }
+        if solv:
+            entry["item_solvability"] = str(solv)
+        receipts.append(entry)
+        if not iok:
+            failed_codes.append(rcode or iid)
+    all_ok = bool(proc.returncode == 0 and receipts and not failed_codes)
+    if all_ok:
+        return True, f"constraint_ok:{len(receipts)}_assertions", receipts
+    first = failed_codes[0] if failed_codes else "constraint_failed"
+    extra = len(failed_codes) - 1
+    detail = f"constraint_failed:{first}" if extra <= 0 else f"constraint_failed:{first} (+{extra} more)"
+    return False, detail, receipts

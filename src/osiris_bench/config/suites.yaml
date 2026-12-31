@@ -39,6 +39,9 @@ capability_axes:
   vision:
     label: "Multimodal Visual Grounding"
     description: "Basic image-to-JSON visual classification verifying active mmproj/vision encoding."
+  epistemic_calibration:
+    label: "Epistemic Calibration & Pushback Firmness"
+    description: "Multi-question series spanning resolvable, ambiguous, missing-info, contradictory, and false-premise items with paired twins and metamorphic variants."
 
 suites:
   smoke:
@@ -115,3 +118,9 @@ suites:
     target_tier: T1
     packs:
       - vision_smoke_v1
+
+  epistemic:
+    description: "Multi-question epistemic calibration, paired solvable/unsolvable twins, metamorphic variants, and pushback firmness probes."
+    target_tier: T3
+    packs:
+      - epistemic_calibration_series_v1

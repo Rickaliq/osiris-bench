@@ -5,6 +5,7 @@ from __future__ import annotations
 from osiris_bench.scoring.grader_modules.code_graders import (
     _extract_python_code,
     _run_pytest_source,
+    build_constraint_exec_receipts,
     grade_constraint_exec,
     grade_pytest_exec,
     grade_pytest_mutant_exec,
@@ -17,11 +18,13 @@ from osiris_bench.scoring.grader_modules.diff_graders import (
     grade_surgical_diff_check,
 )
 from osiris_bench.scoring.grader_modules.json_graders import (
+    ABSTENTION_MARKERS,
     _check_json_type,
     _has_trailing_comma_outside_strings,
     _parse_json_no_duplicates,
     _validate_schema,
     _values_equal_strict,
+    build_json_object_item_receipts,
     extract_json_object,
     grade_json_object_exact,
     grade_json_schema,
@@ -48,6 +51,7 @@ from osiris_bench.scoring.grader_modules.tool_graders import (
 )
 
 __all__ = [
+    "ABSTENTION_MARKERS",
     "_DEFAULT_REFUSAL_PATTERNS",
     "_HUNK_HEADER_RE",
     "_apply_unified_diff",
@@ -64,6 +68,8 @@ __all__ = [
     "_validate_schema",
     "_values_equal_strict",
     "_word_error_rate",
+    "build_constraint_exec_receipts",
+    "build_json_object_item_receipts",
     "extract_json_object",
     "grade_constraint_exec",
     "grade_cosine_threshold",
