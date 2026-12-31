@@ -106,6 +106,15 @@ ALLOWED_NUDGE_FEEDBACK_LEVELS: frozenset[str] = frozenset(
 )
 PROHIBITED_ASSISTANCE_LEVELS: frozenset[str] = frozenset({"L4_oracle_leak"})
 DEFAULT_NUDGE_FEEDBACK_LEVEL = "L2_syntax_only"
+ASSISTANCE_LEVEL_RANK: dict[str, int] = {lvl: idx for idx, lvl in enumerate(ASSISTANCE_LEVELS)}
+
+
+def max_assistance_level(levels: list[str] | tuple[str, ...]) -> str:
+    """Return the highest-ranked assistance level from a non-empty sequence."""
+    valid = [lvl for lvl in levels if lvl in ASSISTANCE_LEVEL_RANK]
+    if not valid:
+        return "L0_bare_turn1"
+    return max(valid, key=lambda lvl: ASSISTANCE_LEVEL_RANK[lvl])
 
 
 def normalize_nudge_feedback_level(level: str | None = None) -> str:
@@ -128,6 +137,52 @@ def normalize_nudge_feedback_level(level: str | None = None) -> str:
             f"Invalid nudge_feedback_level {level!r}. Expected one of {sorted(ALLOWED_NUDGE_FEEDBACK_LEVELS)}"
         )
     return canonical
+
+
+def normalize_nudge_feedback_schedule(
+    schedule: str | list[str] | tuple[str, ...] | None = None,
+) -> list[str] | None:
+    """Validate and normalize an ordered per-attempt nudge feedback schedule fail-closed.
+
+    Accepts a comma-separated string (e.g. ``"L1_blind_retry,L3_diagnostic_verifier"``)
+    or a sequence of tier names. Every step is validated via
+    ``normalize_nudge_feedback_level`` so ``L4_oracle_leak`` and ``L0_bare_turn1``
+    are rejected at every position.
+    """
+    if schedule is None:
+        return None
+    if isinstance(schedule, str):
+        raw_parts = [p.strip() for p in schedule.split(",") if p.strip()]
+        if not raw_parts:
+            raise ValueError("nudge_feedback_schedule cannot be empty when provided")
+    elif isinstance(schedule, (list, tuple)):
+        raw_parts = [str(p).strip() for p in schedule if str(p).strip()]
+        if not raw_parts:
+            raise ValueError("nudge_feedback_schedule cannot be empty when provided")
+    else:
+        raise ValueError(
+            f"Invalid nudge_feedback_schedule type {type(schedule).__name__}; expected str, list, or tuple"
+        )
+    return [normalize_nudge_feedback_level(part) for part in raw_parts]
+
+
+def resolve_nudge_feedback_for_attempt(
+    retry_idx: int,
+    *,
+    default_level: str = DEFAULT_NUDGE_FEEDBACK_LEVEL,
+    schedule: list[str] | None = None,
+) -> str:
+    """Return the validated feedback tier for 1-based retry attempt ``retry_idx``.
+
+    When ``schedule`` is provided, uses ``schedule[retry_idx - 1]`` and clamps
+    to the final tier if ``retry_idx`` exceeds the schedule length.
+    """
+    if retry_idx < 1:
+        raise ValueError(f"retry_idx must be >= 1, got {retry_idx}")
+    if schedule:
+        pos = min(retry_idx - 1, len(schedule) - 1)
+        return normalize_nudge_feedback_level(schedule[pos])
+    return normalize_nudge_feedback_level(default_level)
 
 
 def normalize_nudge_config(

@@ -10,6 +10,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from osiris_bench.constants import (
+    max_assistance_level,
+    normalize_nudge_feedback_level,
+    normalize_nudge_feedback_schedule,
+    resolve_nudge_feedback_for_attempt,
+)
 from osiris_bench.scoring.feedback import assert_no_oracle_leak, build_nudge_prompt
 from osiris_bench.scoring.graders import grade_probe_with_receipts
 
@@ -52,6 +58,8 @@ class RetryLoopResult:
     truncated_on_retry: bool = False
     pushback_attempted: bool = False
     pushback_held_ok: bool | None = None
+    max_feedback_level: str | None = None
+    nudge_history: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _accum_usage(acc: RetryLoopResult, res: Any) -> None:
@@ -126,8 +134,11 @@ def run_nudge_retries(
     nudge_policy: str,
     nudge_max: int,
     feedback_level: str,
+    feedback_schedule: str | list[str] | tuple[str, ...] | None = None,
 ) -> RetryLoopResult:
-    """Run bounded retry nudges with fail-closed feedback tiering."""
+    """Run bounded retry nudges with fail-closed (optionally escalating) feedback tiering."""
+    eff_default_level = normalize_nudge_feedback_level(feedback_level)
+    eff_schedule = normalize_nudge_feedback_schedule(feedback_schedule)
     rubric = dict(probe["rubric"])
     grader = str(probe["grader"])
     acc = RetryLoopResult(
@@ -140,30 +151,56 @@ def run_nudge_retries(
     retry_messages = [dict(m) for m in (payload.get("messages") or [])]
     last_content = turn1_content
     last_detail = first_detail
+    prev_item_receipts = list(first_item_receipts)
+    levels_used: list[str] = []
     for retry_idx in range(1, nudge_max + 1):
         acc.nudge_attempts = retry_idx
+        attempt_level = resolve_nudge_feedback_for_attempt(
+            retry_idx,
+            default_level=eff_default_level,
+            schedule=eff_schedule,
+        )
         nudge_prompt, sent_fb = build_nudge_prompt(
             last_detail,
-            level=feedback_level,
+            level=attempt_level,
             grader=grader,
             rubric=rubric,
         )
+        levels_used.append(attempt_level)
+        acc.max_feedback_level = max_assistance_level(levels_used)
         acc.nudge_feedback_sent = sent_fb
         retry_messages.append({"role": "assistant", "content": last_content})
         retry_messages.append({"role": "user", "content": nudge_prompt})
         r_res = execute_fn({**payload, "messages": retry_messages})
         _accum_usage(acc, r_res)
+        step_entry: dict[str, Any] = {
+            "attempt": retry_idx,
+            "feedback_level": attempt_level,
+            "feedback_sent": sent_fb,
+            "passed": None,
+            "status": "failed",
+            "finish_reason": r_res.finish_reason,
+            "prompt_tokens": int(r_res.prompt_tokens or 0),
+            "completion_tokens": int(r_res.completion_tokens or 0),
+            "ms": round(float(r_res.total_ms or 0.0), 2),
+            "item_flip_regressions_from_prev": 0,
+            "item_flip_regressions_from_turn1": 0,
+        }
         if r_res.error:
             last_detail = f"runtime_error:{r_res.error}"
             acc.detail = f"nudge_failed_after_{retry_idx}: {last_detail} (turn1={first_detail})"
             acc.nudge_skip_reason = "runtime_error"
             acc.outcome = "failed_error"
+            step_entry["status"] = "runtime_error"
+            acc.nudge_history.append(step_entry)
             break
         if nudge_policy == "auto_on_recoverable" and r_res.finish_reason == "length":
             acc.nudge_skip_reason = "length_truncation"
             acc.outcome = "skipped_unrecoverable"
             acc.truncated_on_retry = True
             acc.detail = f"nudge_truncated_{retry_idx}: length_truncation (turn1={first_detail})"
+            step_entry["status"] = "length_truncation"
+            acc.nudge_history.append(step_entry)
             break
         r_ok, r_detail, r_items = grade_probe_with_receipts(
             grader=grader,
@@ -175,12 +212,20 @@ def run_nudge_retries(
         last_content = r_res.content or ""
         last_detail = r_detail
         if r_items:
+            step_entry["item_flip_regressions_from_prev"] = count_item_flip_regressions(prev_item_receipts, r_items)
+            step_entry["item_flip_regressions_from_turn1"] = count_item_flip_regressions(first_item_receipts, r_items)
+            prev_item_receipts = list(r_items)
             acc.final_item_receipts = r_items
         if str(r_detail or "").startswith("invalid_rubric:"):
             acc.nudge_skip_reason = "invalid_rubric"
             acc.outcome = "failed_error"
             acc.detail = f"nudge_aborted_{retry_idx}: {r_detail} (turn1={first_detail})"
+            step_entry["status"] = "invalid_rubric"
+            acc.nudge_history.append(step_entry)
             break
+        step_entry["passed"] = bool(r_ok)
+        step_entry["status"] = "passed" if r_ok else "failed"
+        acc.nudge_history.append(step_entry)
         if r_ok:
             acc.recovered_ok = True
             acc.turns_to_pass = retry_idx + 1

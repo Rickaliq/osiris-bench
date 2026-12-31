@@ -66,6 +66,8 @@
     "item_disposition_counts": { "type": "object" },
     "item_calibration_counts": { "type": "object" },
     "nudge_feedback_level": { "type": "string" },
+    "nudge_feedback_schedule": { "type": "array", "items": { "type": "string" } },
+    "nudge_step_summary": { "type": "array", "items": { "type": "object" } },
     "failed_infra_count": { "type": "integer", "minimum": 0 },
     "failed_turn_timeout_count": { "type": "integer", "minimum": 0 },
     "suspected_loop_count": { "type": "integer", "minimum": 0 },

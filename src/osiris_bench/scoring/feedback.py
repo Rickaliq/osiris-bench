@@ -16,6 +16,8 @@ from osiris_bench.constants import (
     DEFAULT_NUDGE_FEEDBACK_LEVEL,
     PROHIBITED_ASSISTANCE_LEVELS,
     normalize_nudge_feedback_level,
+    normalize_nudge_feedback_schedule,
+    resolve_nudge_feedback_for_attempt,
 )
 
 # Strict allowlist of coarse structural/format/syntax categories permitted at L2.
@@ -264,5 +266,7 @@ __all__ = [
     "assert_no_oracle_leak",
     "build_nudge_prompt",
     "normalize_nudge_feedback_level",
+    "normalize_nudge_feedback_schedule",
+    "resolve_nudge_feedback_for_attempt",
     "sanitize_grader_feedback",
 ]

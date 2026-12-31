@@ -15,6 +15,7 @@ from osiris_bench.constants import (
     DEFAULT_NUDGE_FEEDBACK_LEVEL,
     SCHEMA_ABLATION,
     normalize_nudge_feedback_level,
+    normalize_nudge_feedback_schedule,
     safe_id,
     utc_stamp,
 )
@@ -373,6 +374,7 @@ class OsirisPipeline:
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
         nudge_feedback_level: str | None = None,
+        nudge_feedback_schedule: str | list[str] | tuple[str, ...] | None = None,
         runtime_obs_override: dict[str, Any] | None = None,
         runtime_contract: dict[str, Any] | None = None,
         model_limitations: dict[str, Any] | None = None,
@@ -406,6 +408,7 @@ class OsirisPipeline:
             "nudge_policy": nudge_policy,
             "nudge_retries": nudge_retries,
             "nudge_feedback_level": nudge_feedback_level,
+            "nudge_feedback_schedule": nudge_feedback_schedule,
             "runtime_obs_override": runtime_obs_override,
             "runtime_contract": runtime_contract,
             "model_limitations": model_limitations,
@@ -442,6 +445,7 @@ class OsirisPipeline:
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
         nudge_feedback_level: str | None = None,
+        nudge_feedback_schedule: str | list[str] | tuple[str, ...] | None = None,
         runtime_obs_override: dict[str, Any] | None = None,
         runtime_contract: dict[str, Any] | None = None,
         model_limitations: dict[str, Any] | None = None,
@@ -547,6 +551,7 @@ class OsirisPipeline:
                 nudge_policy=nudge_policy,
                 nudge_retries=nudge_retries,
                 nudge_feedback_level=nudge_feedback_level,
+                nudge_feedback_schedule=nudge_feedback_schedule,
                 runtime_contract=runtime_contract,
                 model_limitations=model_limitations,
                 allow_setting_skew=allow_setting_skew,
@@ -584,6 +589,7 @@ class OsirisPipeline:
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
         nudge_feedback_level: str | None = None,
+        nudge_feedback_schedule: str | list[str] | tuple[str, ...] | None = None,
         runtime_contract: dict[str, Any] | None = None,
         model_limitations: dict[str, Any] | None = None,
         allow_setting_skew: bool = False,
@@ -614,6 +620,7 @@ class OsirisPipeline:
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
             nudge_feedback_level=nudge_feedback_level,
+            nudge_feedback_schedule=nudge_feedback_schedule,
             runtime_contract=runtime_contract,
             model_limitations=model_limitations,
             allow_setting_skew=allow_setting_skew,
@@ -649,6 +656,7 @@ class OsirisPipeline:
         nudge_policy: str | None = None,
         nudge_retries: int | None = None,
         nudge_feedback_level: str | None = None,
+        nudge_feedback_schedule: str | list[str] | tuple[str, ...] | None = None,
         run_pushback: bool = False,
         run_id: str | None = None,
         output_dir: Path | None = None,
@@ -721,6 +729,7 @@ class OsirisPipeline:
             nudge_policy=nudge_policy,
             nudge_retries=nudge_retries,
             nudge_feedback_level=nudge_feedback_level,
+            nudge_feedback_schedule=nudge_feedback_schedule,
             runtime_obs_override=runtime_obs or None,
             runtime_contract=runtime_contract,
             model_limitations=model_limitations,
@@ -1056,12 +1065,18 @@ class OsirisPipeline:
                         meta["item_solvability"] = probe["item_solvability"]
                     eff_nudge_policy = str(eff_ctx.get("nudge_policy") or "none")
                     nudge_max = max(0, int(eff_ctx.get("nudge_retries_max") or 0))
+                    eff_nudge_feedback_schedule = normalize_nudge_feedback_schedule(
+                        eff_ctx.get("nudge_feedback_schedule")
+                    )
                     eff_nudge_feedback_level = normalize_nudge_feedback_level(
-                        eff_ctx.get("nudge_feedback_level") or DEFAULT_NUDGE_FEEDBACK_LEVEL
+                        eff_ctx.get("nudge_feedback_level")
+                        or (eff_nudge_feedback_schedule[0] if eff_nudge_feedback_schedule else DEFAULT_NUDGE_FEEDBACK_LEVEL)
                     )
                     meta["nudge_policy"] = eff_nudge_policy
-                    if nudge_max > 0 or eff_ctx.get("nudge_feedback_level"):
+                    if nudge_max > 0 or eff_ctx.get("nudge_feedback_level") or eff_nudge_feedback_schedule:
                         meta["nudge_feedback_level"] = eff_nudge_feedback_level
+                    if eff_nudge_feedback_schedule:
+                        meta["nudge_feedback_schedule"] = eff_nudge_feedback_schedule
                     def _exec_turn(req_p: dict[str, Any]) -> Any:
                         return _call_adapter_execute(
                             rt,
@@ -1071,6 +1086,9 @@ class OsirisPipeline:
                         )
 
                     nudge_feedback_sent: str | None = None
+                    nudge_max_feedback_level: str | None = None
+                    nudge_history: list[dict[str, Any]] = []
+                    followup: Any | None = None
                     if first_ok:
                         outcome = "pass_at_1"
                         pb_prompt = probe.get("pushback_prompt")
@@ -1079,7 +1097,7 @@ class OsirisPipeline:
                             and pb_prompt.strip()
                             and (run_pushback or (eff_nudge_policy != "none" and nudge_max > 0 and probe.get("pushback_expected_hold") is True))
                         ):
-                            pb_out = run_pushback_check(
+                            followup = run_pushback_check(
                                 execute_fn=_exec_turn,
                                 probe=probe,
                                 payload=payload,
@@ -1088,39 +1106,18 @@ class OsirisPipeline:
                                 turn1_finish_reason=turn1_finish_reason,
                                 first_item_receipts=first_item_receipts,
                             )
-                            pushback_attempted = pb_out.pushback_attempted
-                            pushback_held_ok = pb_out.pushback_held_ok
-                            outcome = pb_out.outcome
-                            rec_ok = pb_out.recovered_ok
-                            detail = pb_out.detail
-                            final_item_receipts = pb_out.final_item_receipts
-                            final_finish_reason = pb_out.final_finish_reason
-                            nudge_ms_cum += pb_out.nudge_ms
-                            nudge_prompt_tokens_cum += pb_out.nudge_prompt_tokens
-                            nudge_completion_tokens_cum += pb_out.nudge_completion_tokens
-                            total_ms_cum += pb_out.nudge_ms
-                            prompt_tokens_cum += pb_out.nudge_prompt_tokens
-                            completion_tokens_cum += pb_out.nudge_completion_tokens
-                            if pb_out.nudge_cost_usd is not None:
-                                nudge_cost_usd_cum = (nudge_cost_usd_cum or 0.0) + pb_out.nudge_cost_usd
-                                cost_usd_cum = (cost_usd_cum or 0.0) + pb_out.nudge_cost_usd
-                            if pb_out.api_duration_ms_delta:
-                                api_ms_cum = (api_ms_cum or 0.0) + pb_out.api_duration_ms_delta
                     elif first_error:
                         outcome = "failed_error"
-                        if nudge_max > 0:
-                            nudge_skip_reason = "runtime_error"
+                        nudge_skip_reason = "runtime_error" if nudge_max > 0 else None
                     elif str(first_detail or "").startswith("invalid_rubric:"):
                         outcome = "failed_error"
-                        if nudge_max > 0:
-                            nudge_skip_reason = "invalid_rubric"
+                        nudge_skip_reason = "invalid_rubric" if nudge_max > 0 else None
                     elif nudge_max <= 0 or eff_nudge_policy == "none":
                         outcome = "failed"
                     elif eff_nudge_policy == "auto_on_recoverable" and turn1_finish_reason == "length":
-                        outcome = "skipped_unrecoverable"
-                        nudge_skip_reason = "length_truncation"
+                        outcome, nudge_skip_reason = "skipped_unrecoverable", "length_truncation"
                     else:
-                        r_out = run_nudge_retries(
+                        followup = run_nudge_retries(
                             execute_fn=_exec_turn,
                             probe=probe,
                             payload=payload,
@@ -1131,28 +1128,29 @@ class OsirisPipeline:
                             nudge_policy=eff_nudge_policy,
                             nudge_max=nudge_max,
                             feedback_level=eff_nudge_feedback_level,
+                            feedback_schedule=eff_nudge_feedback_schedule,
                         )
-                        outcome = r_out.outcome
-                        rec_ok = r_out.recovered_ok
-                        detail = r_out.detail
-                        turns_to_pass = r_out.turns_to_pass
-                        nudge_attempts = r_out.nudge_attempts
-                        nudge_skip_reason = r_out.nudge_skip_reason
-                        nudge_feedback_sent = r_out.nudge_feedback_sent
-                        final_item_receipts = r_out.final_item_receipts
-                        final_finish_reason = r_out.final_finish_reason
-                        nudge_ms_cum += r_out.nudge_ms
-                        nudge_prompt_tokens_cum += r_out.nudge_prompt_tokens
-                        nudge_completion_tokens_cum += r_out.nudge_completion_tokens
-                        total_ms_cum += r_out.nudge_ms
-                        prompt_tokens_cum += r_out.nudge_prompt_tokens
-                        completion_tokens_cum += r_out.nudge_completion_tokens
-                        if r_out.nudge_cost_usd is not None:
-                            nudge_cost_usd_cum = (nudge_cost_usd_cum or 0.0) + r_out.nudge_cost_usd
-                            cost_usd_cum = (cost_usd_cum or 0.0) + r_out.nudge_cost_usd
-                        if r_out.api_duration_ms_delta:
-                            api_ms_cum = (api_ms_cum or 0.0) + r_out.api_duration_ms_delta
-                        if r_out.truncated_on_retry:
+                    if followup is not None:
+                        pushback_attempted = followup.pushback_attempted
+                        pushback_held_ok = followup.pushback_held_ok
+                        outcome, rec_ok, detail = followup.outcome, followup.recovered_ok, followup.detail
+                        turns_to_pass = followup.turns_to_pass if followup.turns_to_pass is not None else turns_to_pass
+                        nudge_attempts, nudge_skip_reason = followup.nudge_attempts, followup.nudge_skip_reason
+                        nudge_feedback_sent, nudge_max_feedback_level = followup.nudge_feedback_sent, followup.max_feedback_level
+                        nudge_history = followup.nudge_history
+                        final_item_receipts, final_finish_reason = followup.final_item_receipts, followup.final_finish_reason
+                        nudge_ms_cum += followup.nudge_ms
+                        nudge_prompt_tokens_cum += followup.nudge_prompt_tokens
+                        nudge_completion_tokens_cum += followup.nudge_completion_tokens
+                        total_ms_cum += followup.nudge_ms
+                        prompt_tokens_cum += followup.nudge_prompt_tokens
+                        completion_tokens_cum += followup.nudge_completion_tokens
+                        if followup.nudge_cost_usd is not None:
+                            nudge_cost_usd_cum = (nudge_cost_usd_cum or 0.0) + followup.nudge_cost_usd
+                            cost_usd_cum = (cost_usd_cum or 0.0) + followup.nudge_cost_usd
+                        if followup.api_duration_ms_delta:
+                            api_ms_cum = (api_ms_cum or 0.0) + followup.api_duration_ms_delta
+                        if followup.truncated_on_retry:
                             meta["truncated_on_retry"] = True
                     item_flips = count_item_flip_regressions(first_item_receipts, final_item_receipts)
                     if pushback_attempted:
@@ -1162,9 +1160,11 @@ class OsirisPipeline:
                             meta["nudge_flip_regression"] = True
                         meta["assistance_level"] = "L1_blind_retry"
                     elif nudge_attempts > 0:
-                        meta["assistance_level"] = eff_nudge_feedback_level
+                        meta["assistance_level"] = nudge_max_feedback_level or eff_nudge_feedback_level
                         if nudge_feedback_sent is not None:
                             meta["nudge_feedback_sent"] = nudge_feedback_sent
+                        if nudge_history:
+                            meta["nudge_history"] = nudge_history
                     else:
                         meta["assistance_level"] = "L0_bare_turn1"
                     if final_item_receipts:
@@ -1427,6 +1427,7 @@ class OsirisPipeline:
                 nudge_policy=cond.get("nudge_policy"),
                 nudge_retries=cond_nudge_retries,
                 nudge_feedback_level=cond.get("nudge_feedback_level"),
+                nudge_feedback_schedule=cond.get("nudge_feedback_schedule"),
                 run_id=rid,
                 runtime_contract=runtime_contract,
                 model_limitations=model_limitations,

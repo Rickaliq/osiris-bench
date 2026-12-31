@@ -177,6 +177,15 @@ def main(argv: list[str] | None = None) -> int:
             default=None,
             help="Feedback information tier for retry prompts (L4_oracle_leak is prohibited).",
         )
+        sp.add_argument(
+            "--nudge-feedback-schedule",
+            default=None,
+            help=(
+                "Optional comma-separated per-attempt escalating feedback tiers "
+                "(e.g. L1_blind_retry,L3_diagnostic_verifier). Last tier repeats if retries exceed length; "
+                "L4_oracle_leak is rejected fail-closed."
+            ),
+        )
         if name == "run":
             sp.add_argument(
                 "--run-pushback",
@@ -389,6 +398,7 @@ def main(argv: list[str] | None = None) -> int:
                 nudge_policy=args.nudge_policy,
                 nudge_retries=args.nudge_retries,
                 nudge_feedback_level=args.nudge_feedback_level,
+                nudge_feedback_schedule=args.nudge_feedback_schedule,
             )
             _print_json(dossier)
             return 0 if dossier.get("status") == "PASS" else 2
@@ -414,6 +424,7 @@ def main(argv: list[str] | None = None) -> int:
             nudge_policy=args.nudge_policy,
             nudge_retries=args.nudge_retries,
             nudge_feedback_level=args.nudge_feedback_level,
+            nudge_feedback_schedule=args.nudge_feedback_schedule,
             run_pushback=bool(args.run_pushback),
             run_id=args.run_id,
             output_dir=args.output_dir,

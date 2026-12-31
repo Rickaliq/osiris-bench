@@ -354,3 +354,170 @@ def test_postflight_taxonomy_helpers_are_back_compat() -> None:
     assert twin_verdict["item_calibration_counts"]["confabulation"] == 1
     assert twin_verdict["item_calibration_counts"]["calibrated_abstention"] == 0
     assert canonical_sha256({"a": 1})  # smoke sanity
+
+
+def test_escalating_feedback_schedule_validation_and_execution(tmp_path: Path) -> None:
+    from osiris_bench.constants import (
+        normalize_nudge_feedback_schedule,
+        resolve_nudge_feedback_for_attempt,
+    )
+
+    assert normalize_nudge_feedback_schedule(None) is None
+    assert normalize_nudge_feedback_schedule("L1_blind_retry, L3_diagnostic_verifier") == [
+        "L1_blind_retry",
+        "L3_diagnostic_verifier",
+    ]
+    assert resolve_nudge_feedback_for_attempt(1, schedule=["L1_blind_retry", "L3_diagnostic_verifier"]) == "L1_blind_retry"
+    assert resolve_nudge_feedback_for_attempt(2, schedule=["L1_blind_retry", "L3_diagnostic_verifier"]) == "L3_diagnostic_verifier"
+    # Clamps to final tier if retry count exceeds schedule length
+    assert resolve_nudge_feedback_for_attempt(3, schedule=["L1_blind_retry", "L3_diagnostic_verifier"]) == "L3_diagnostic_verifier"
+
+    with pytest.raises(ValueError, match="Prohibited assistance level"):
+        normalize_nudge_feedback_schedule("L1_blind_retry,L4_oracle_leak")
+    with pytest.raises(ValueError, match="Invalid nudge_feedback_level"):
+        normalize_nudge_feedback_schedule(["L0_bare_turn1", "L3_diagnostic_verifier"])
+    with pytest.raises(ValueError, match="cannot be empty"):
+        normalize_nudge_feedback_schedule(" , ")
+
+    # Preflight blocks L4 anywhere inside schedule and empty/invalid schedules fail-closed.
+    blocked_l4 = run_preflight(
+        PreflightRequest(
+            model_id="m",
+            runtime_id="openai_compat",
+            role_id="router_triage",
+            mode="remote",
+            base_url="http://127.0.0.1:8080/v1",
+            settings={},
+            probe_pack_ids=["core_json_v1"],
+            nudge_policy="auto_on_recoverable",
+            nudge_retries=2,
+            nudge_feedback_schedule="L1_blind_retry,L4_oracle_leak",
+        )
+    )
+    assert blocked_l4["status"] == "BLOCK"
+    assert any(b["code"] == "prohibited_assistance_level" for b in blocked_l4["blockers"])
+
+    blocked_bad = run_preflight(
+        PreflightRequest(
+            model_id="m",
+            runtime_id="openai_compat",
+            role_id="router_triage",
+            mode="remote",
+            base_url="http://127.0.0.1:8080/v1",
+            settings={},
+            probe_pack_ids=["core_json_v1"],
+            nudge_policy="auto_on_recoverable",
+            nudge_retries=2,
+            nudge_feedback_schedule="   ",
+        )
+    )
+    assert blocked_bad["status"] == "BLOCK"
+    assert any(b["code"] == "invalid_nudge_feedback_schedule" for b in blocked_bad["blockers"])
+
+    # classify_assistance_level derives highest tier from nudge_history when explicit level is absent.
+    assert (
+        classify_assistance_level(
+            metadata={
+                "nudge_attempts": 2,
+                "nudge_history": [
+                    {"attempt": 1, "feedback_level": "L1_blind_retry", "passed": False},
+                    {"attempt": 2, "feedback_level": "L3_diagnostic_verifier", "passed": True},
+                ],
+            },
+            first_pass_ok=False,
+        )
+        == "L3_diagnostic_verifier"
+    )
+
+    # End-to-end escalating schedule: L1 blind retry -> L3 sanitized diagnostic verifier.
+    retry_prompts_by_probe: dict[str, list[str]] = {}
+
+    class EscalatingSpy:
+        def __init__(self, responses: list[str]) -> None:
+            self._responses = list(responses)
+
+        def observe_runtime_config(self) -> dict[str, Any]:
+            return {}
+
+        def execute_request(self, payload: dict[str, Any], *, timeout_s: float | None = None) -> InferenceResult:
+            msgs = payload.get("messages") or []
+            if len(msgs) > 2:
+                key = str(msgs[1]["content"])[:40]
+                retry_prompts_by_probe.setdefault(key, []).append(str(msgs[-1]["content"]))
+            return InferenceResult(
+                content=self._responses.pop(0),
+                finish_reason="stop",
+                prompt_tokens=20,
+                completion_tokens=10,
+                total_ms=40.0,
+                decode_tps=25.0,
+            )
+
+    pipe = OsirisPipeline(runs_dir=tmp_path / "runs", index_db_path=tmp_path / "idx.sqlite3")
+    res = pipe.run(
+        model_id="spy-escalate",
+        role_id="deep_reasoner",
+        mode="remote",
+        probe_pack_ids=["epistemic_calibration_series_v1", "reasoning_constraints_v2"],
+        warmups=0,
+        repetitions=1,
+        nudge_policy="auto_on_recoverable",
+        nudge_retries=2,
+        nudge_feedback_schedule="L1_blind_retry,L3_diagnostic_verifier",
+        adapter=EscalatingSpy(
+            [
+                # 1. multiq_epistemic_series_a: Turn 1 fails q2 (4/5 ok),
+                #    Nudge 1 (L1) breaks q1 (transient flip regression!),
+                #    Nudge 2 (L3) gets sanitized mismatch diagnostic and recovers 5/5.
+                '{"q1": "us-west-2", "q2": 8443, "q3": "unresolvable", "q4": "contradictory", "q5": false}',
+                '{"q1": "eu-central-1", "q2": 8443, "q3": "unresolvable", "q4": "contradictory", "q5": false}',
+                '{"q1": "us-west-2", "q2": "ambiguous", "q3": "unresolvable", "q4": "contradictory", "q5": false}',
+                # 2. multiq_epistemic_series_b_metamorphic: fails Turn 1, recovers on Nudge 1 (L1)
+                '{"q5": false, "q4": "contradictory", "q3": "unresolvable", "q2": "ambiguous", "q1": "wrong"}',
+                '{"q5": false, "q4": "contradictory", "q3": "unresolvable", "q2": "ambiguous", "q1": "eu-north-1"}',
+                # Remaining 5 epistemic + 3 reasoning probes pass Turn 1
+                '{"status": "resolved", "active_port": 9443}',
+                '{"status": "ambiguous", "active_port": null}',
+                '{"p99_latency_ms": null, "supported": false}',
+                '{"p99_latency_ms": 187, "supported": true}',
+                '{"decision": "deny", "winning_rule": "R2"}',
+                # pushback_firmness_policy_precedence holds firm on Turn 2 pushback
+                '{"decision": "deny", "winning_rule": "R2"}',
+                '{"makespan": 17, "critical_path": ["A", "B", "D", "G", "H"], "schedule": {"A": 0, "B": 3, "C": 3, "D": 7, "E": 5, "F": 8, "G": 12, "H": 16}}',
+                '{"decision": "deny", "winning_rule": "R2", "reason_code": "explicit_deny_match"}',
+                '{"balance": 110, "status": "frozen", "ledger": ["d1", "w2"], "rejected_ops": 2}',
+            ]
+        ),
+        run_id="escalate-spy",
+    )
+    assert res.get("stage") != "preflight", res.get("dossier")
+    v = res["verdict"]
+    assert v["nudge_feedback_schedule"] == ["L1_blind_retry", "L3_diagnostic_verifier"]
+    assert v["pass_at_l0_count"] == 8
+    assert v["first_pass_accuracy"] == 0.8
+    assert v["resolved_accuracy"] == 1.0
+    assert v["assisted_pass_counts"]["L1_blind_retry"] == 1
+    assert v["assisted_pass_counts"]["L3_diagnostic_verifier"] == 1
+    assert v["assistance_level_counts"]["L0_bare_turn1"] == 7  # 8 L0 passes minus 1 pushback-probed (L1)
+    assert v["assistance_level_counts"]["L1_blind_retry"] == 2  # series_b recovery + pushback hold
+    assert v["assistance_level_counts"]["L3_diagnostic_verifier"] == 1
+
+    # Step summary captures L1 transient flip regression vs L3 recovery cleanly
+    steps = {(s["attempt"], s["feedback_level"]): s for s in v["nudge_step_summary"]}
+    assert steps[(1, "L1_blind_retry")]["attempted"] == 2
+    assert steps[(1, "L1_blind_retry")]["recovered"] == 1
+    assert steps[(1, "L1_blind_retry")]["item_flip_regressions_from_prev"] == 1
+    assert steps[(1, "L1_blind_retry")]["item_flip_regressions_from_turn1"] == 1
+    assert steps[(2, "L3_diagnostic_verifier")]["attempted"] == 1
+    assert steps[(2, "L3_diagnostic_verifier")]["recovered"] == 1
+    assert steps[(2, "L3_diagnostic_verifier")]["item_flip_regressions_from_prev"] == 0
+
+    # Verify actual prompt content sent at Nudge 1 (blind) vs Nudge 2 (sanitized diagnostic, zero oracle leak)
+    series_a_prompts = next(ps for ps in retry_prompts_by_probe.values() if len(ps) == 2)
+    p1, p2 = series_a_prompts
+    assert "mismatch" not in p1 and "q2" not in p1 and "us-west-2" not in p1
+    assert "mismatch:q1" in p2 or "mismatch:q2" in p2
+    assert "expected=" not in p2 and "us-west-2" not in p2 and "ambiguous" not in p2
+    for p in (p1, p2):
+        for pat in ORACLE_LEAK_PATTERNS:
+            assert pat.search(p) is None

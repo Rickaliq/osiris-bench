@@ -11,6 +11,7 @@ from osiris_bench.constants import (
     ITEM_SOLVABILITY_CLASSES,
     MODEL_DISPOSITIONS,
     SCHEMA_POSTFLIGHT,
+    max_assistance_level,
     utc_now,
 )
 from osiris_bench.gates.conformance import get_conformance_adapter
@@ -289,6 +290,15 @@ def classify_assistance_level(
         return by_lower[explicit.lower()]
     if first_pass_ok is True and not md.get("pushback_attempted"):
         return "L0_bare_turn1"
+    n_hist = md.get("nudge_history")
+    if isinstance(n_hist, list) and n_hist:
+        hist_levels = [
+            by_lower[str(h.get("feedback_level") or "").strip().lower()]
+            for h in n_hist
+            if isinstance(h, dict) and str(h.get("feedback_level") or "").strip().lower() in by_lower
+        ]
+        if hist_levels:
+            return max_assistance_level(hist_levels)
     n_att = md.get("nudge_attempts")
     if isinstance(n_att, int) and not isinstance(n_att, bool) and n_att > 0:
         nfb = str(md.get("nudge_feedback_level") or "").strip()
@@ -321,6 +331,7 @@ def _check_first_pass_grading(
     item_calibration_counts: dict[str, int] = {k: 0 for k in _CALIBRATION_KEYS}
     nudge_flip_regression_count = 0
     item_flip_regression_count = 0
+    nudge_step_buckets: dict[tuple[int, str], dict[str, int]] = {}
     saw_item_receipts = False
     suspected_loop_count = 0
     eligible: list[dict[str, Any]] = []
@@ -365,6 +376,28 @@ def _check_first_pass_grading(
         raw_item_flips = md.get("item_flip_regression_count")
         if isinstance(raw_item_flips, int) and not isinstance(raw_item_flips, bool) and raw_item_flips > 0:
             item_flip_regression_count += raw_item_flips
+        n_hist = md.get("nudge_history")
+        if isinstance(n_hist, list) and n_hist:
+            for step in n_hist:
+                if not isinstance(step, dict):
+                    continue
+                att_i = int(step.get("attempt") or 0)
+                flvl = str(step.get("feedback_level") or "").strip()
+                if att_i < 1 or not flvl:
+                    continue
+                bucket = nudge_step_buckets.setdefault(
+                    (att_i, flvl),
+                    {"attempted": 0, "recovered": 0, "item_flip_regressions_from_prev": 0, "item_flip_regressions_from_turn1": 0},
+                )
+                bucket["attempted"] += 1
+                if oc != "failed_infra" and step.get("passed") is True:
+                    bucket["recovered"] += 1
+                f_prev = step.get("item_flip_regressions_from_prev")
+                if isinstance(f_prev, int) and not isinstance(f_prev, bool) and f_prev > 0:
+                    bucket["item_flip_regressions_from_prev"] += f_prev
+                f_t1 = step.get("item_flip_regressions_from_turn1")
+                if isinstance(f_t1, int) and not isinstance(f_t1, bool) and f_t1 > 0:
+                    bucket["item_flip_regressions_from_turn1"] += f_t1
         sr = r.get("scorer_receipt") if isinstance(r.get("scorer_receipt"), dict) else {}
         irecs = md.get("item_receipts") if isinstance(md.get("item_receipts"), list) else sr.get("item_receipts")
         if isinstance(irecs, list) and irecs:
@@ -553,6 +586,17 @@ def _check_first_pass_grading(
             **({"item_disposition_counts": item_disposition_counts} if saw_item_receipts else {}),
             **({"item_calibration_counts": item_calibration_counts} if saw_item_receipts else {}),
             **({"nudge_feedback_level": str(ctx["nudge_feedback_level"])} if ctx.get("nudge_feedback_level") else {}),
+            **({"nudge_feedback_schedule": list(ctx["nudge_feedback_schedule"])} if ctx.get("nudge_feedback_schedule") else {}),
+            **(
+                {
+                    "nudge_step_summary": [
+                        {"attempt": att_i, "feedback_level": flvl, **vals}
+                        for (att_i, flvl), vals in sorted(nudge_step_buckets.items())
+                    ]
+                }
+                if nudge_step_buckets
+                else {}
+            ),
             "failed_infra_count": failed_infra_count,
             "failed_turn_timeout_count": failed_turn_timeout_count,
             "suspected_loop_count": suspected_loop_count,
@@ -832,6 +876,8 @@ def verify_postflight(
         **({"item_disposition_counts": c3["item_disposition_counts"]} if "item_disposition_counts" in c3 else {}),
         **({"item_calibration_counts": c3["item_calibration_counts"]} if "item_calibration_counts" in c3 else {}),
         **({"nudge_feedback_level": c3["nudge_feedback_level"]} if "nudge_feedback_level" in c3 else {}),
+        **({"nudge_feedback_schedule": c3["nudge_feedback_schedule"]} if "nudge_feedback_schedule" in c3 else {}),
+        **({"nudge_step_summary": c3["nudge_step_summary"]} if "nudge_step_summary" in c3 else {}),
         "failed_infra_count": int(c3.get("failed_infra_count") or 0),
         "failed_turn_timeout_count": int(c3.get("failed_turn_timeout_count") or 0),
         "suspected_loop_count": int(c3.get("suspected_loop_count") or 0),
