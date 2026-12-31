@@ -872,6 +872,7 @@ def test_turn1_snapshot_reload_and_index_explorer_schedule_surfaces(tmp_path: Pa
 
 def test_nudge_timeout_escalates_once_to_stronger_tier_only() -> None:
     from types import SimpleNamespace
+
     from osiris_bench.nudge_runner import run_nudge_retries
 
     probe = {
