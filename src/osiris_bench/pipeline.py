@@ -34,7 +34,33 @@ def _estimate_prompt_tokens(payload: dict[str, Any]) -> int:
     chars = len(json.dumps(msgs, ensure_ascii=False))
     if tools:
         chars += len(json.dumps(tools, ensure_ascii=False))
-    return int(math.ceil(chars / 3.5)) + (4 * len(msgs))
+    return int(math.ceil(chars / 3.0)) + (4 * len(msgs))
+
+
+def _deduplicate_pack_probes(packs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Deduplicate probes across packs by ``(probe_id, rubric_sha256)``, preserving first-seen order."""
+    seen: dict[tuple[str, str], str] = {}
+    deduped_packs: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    for pack in packs:
+        pack_id = str(pack.get("pack_id") or "")
+        kept: list[dict[str, Any]] = []
+        for probe in pack.get("probes") or []:
+            key = (str(probe.get("probe_id") or ""), str(probe.get("rubric_sha256") or ""))
+            if key in seen:
+                skipped.append(
+                    {
+                        "probe_id": key[0],
+                        "pack_id": pack_id,
+                        "kept_from_pack_id": seen[key],
+                    }
+                )
+                continue
+            seen[key] = pack_id
+            kept.append(probe)
+        if kept:
+            deduped_packs.append({**pack, "probes": kept})
+    return deduped_packs, skipped
 
 
 def _resolve_slot_and_output_limits(
@@ -549,7 +575,14 @@ class OsirisPipeline:
         )
         runtime_obs = rt.observe_runtime_config() or {}
         pack_refs = list(probe_pack_ids) if probe_pack_ids else list(dossier["probe_pack_ids"])
-        packs = [load_probe_pack(pid) for pid in pack_refs]
+        raw_packs = [load_probe_pack(pid) for pid in pack_refs]
+        packs, skipped_duplicate_probes = _deduplicate_pack_probes(raw_packs)
+        if skipped_duplicate_probes:
+            logger.info(
+                "Deduplicated %d overlapping probe(s) across packs: %s",
+                len(skipped_duplicate_probes),
+                ", ".join(f"{d['pack_id']}/{d['probe_id']} (kept {d['kept_from_pack_id']})" for d in skipped_duplicate_probes),
+            )
 
         eff_min_max_tokens = 0
         raw_mmt = (overrides or {}).get("min_max_tokens")

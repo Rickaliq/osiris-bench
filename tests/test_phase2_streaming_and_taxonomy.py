@@ -351,3 +351,37 @@ def test_index_store_persists_suspected_loop_and_failed_infra(tmp_path: Path) ->
     rows = store.list_runs()
     assert rows[0]["failed_infra_count"] == 1
     assert rows[0]["suspected_loop_count"] == 0
+
+
+def test_prompt_token_estimator_and_pack_probe_dedup() -> None:
+    from osiris_bench.pipeline import _deduplicate_pack_probes, _estimate_prompt_tokens
+    from osiris_bench.packs.registry import load_probe_pack
+
+    payload = {"messages": [{"role": "user", "content": "a" * 3000}]}
+    est = _estimate_prompt_tokens(payload)
+    # Must be at least len(json)/3.0 + 4 framing tokens (conservative vs ~11% undercount at 3.5).
+    assert est >= 1004
+
+    p1 = load_probe_pack("code_verification_v2")
+    p2 = load_probe_pack("calibration_v3")
+    deduped, skipped = _deduplicate_pack_probes([p1, p2])
+    assert any(s["probe_id"] == "pytest_mutant_sliding_window" and s["pack_id"] == "calibration_v3" for s in skipped)
+    all_ids = [(p["probe_id"], p["rubric_sha256"]) for pk in deduped for p in pk["probes"]]
+    assert len(all_ids) == len(set(all_ids))
+
+
+def test_role_slas_define_resolved_and_consistent_floors() -> None:
+    from pathlib import Path
+    import yaml
+
+    roles_path = Path(__file__).resolve().parents[1] / "src" / "osiris_bench" / "config" / "roles.yaml"
+    data = yaml.safe_load(roles_path.read_text(encoding="utf-8"))
+    roles = data["roles"]
+    for rid, spec in roles.items():
+        slas = spec["slas"]
+        assert "resolved_accuracy_min" in slas, f"{rid} missing resolved_accuracy_min"
+        assert "avg_turns_to_pass_max" in slas, f"{rid} missing avg_turns_to_pass_max"
+        assert slas["max_tps_cv_pct"] <= 10.0, f"{rid} max_tps_cv_pct too loose"
+        assert slas["warmups"] >= 1, f"{rid} must require warmups >= 1"
+    assert roles["long_context"]["slas"]["min_ctx"] >= 32768
+
