@@ -36,7 +36,11 @@
         },
         "strict_keys": true
       },
-      "rubric_sha256": "73e6c4c96a497b707110380bb2b997da82a6401cad22bdb7b98528d91738c9a5"
+      "rubric_sha256": "73e6c4c96a497b707110380bb2b997da82a6401cad22bdb7b98528d91738c9a5",
+      "self_test": {
+        "gold": "{\"ticket_id\": \"REQ-4821\", \"lane\": \"gpu-large\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }

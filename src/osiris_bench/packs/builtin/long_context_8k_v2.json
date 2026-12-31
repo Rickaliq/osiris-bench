@@ -52,7 +52,11 @@
         },
         "strict_keys": true
       },
-      "rubric_sha256": "9c6075c21946e18666abe3c57463f037b6d3ee265c80a8474fbba77d1aee4331"
+      "rubric_sha256": "9c6075c21946e18666abe3c57463f037b6d3ee265c80a8474fbba77d1aee4331",
+      "self_test": {
+        "gold": "{\"ticket_id\": \"REQ-8412\", \"service\": \"SVC-AURORA\", \"effective_lane\": \"pool-gamma\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }

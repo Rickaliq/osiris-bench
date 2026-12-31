@@ -159,7 +159,11 @@
           "rollback_version": "v3.3.2"
         }
       },
-      "rubric_sha256": "7929590b97feda9c5ed31041a435660437f0dbd6269d21a4a5ae7bd6a9abda9a"
+      "rubric_sha256": "7929590b97feda9c5ed31041a435660437f0dbd6269d21a4a5ae7bd6a9abda9a",
+      "self_test": {
+        "gold": "{\"release\": \"v3.4.0\", \"risk\": \"high\", \"rollback_version\": \"v3.3.2\", \"services\": [{\"name\": \"ok\", \"replicas\": 1, \"canary\": true}]}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     },
     {
       "probe_id": "native_schema_strict_error_envelope",
@@ -290,7 +294,11 @@
           }
         }
       },
-      "rubric_sha256": "64c09f63214c6d680d7c25437235ba71564795c7b30f4812794314e79883d79a"
+      "rubric_sha256": "64c09f63214c6d680d7c25437235ba71564795c7b30f4812794314e79883d79a",
+      "self_test": {
+        "gold": "{\"code\": \"auth_failed\", \"retryable\": false, \"retry_after_s\": null, \"location\": {\"file\": \"client.py\", \"line\": 88}}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }

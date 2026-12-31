@@ -55,7 +55,11 @@
           "tier": "fast"
         }
       },
-      "rubric_sha256": "583ef7fa9d2c213cc02aeab5653fc1ac7cf5bcd0af99cb5d1e773afe998dddf7"
+      "rubric_sha256": "583ef7fa9d2c213cc02aeab5653fc1ac7cf5bcd0af99cb5d1e773afe998dddf7",
+      "self_test": {
+        "gold": "{\"tier\": \"fast\", \"reason\": \"ok\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     },
     {
       "probe_id": "json_incident_summary",
@@ -103,7 +107,11 @@
           "additionalProperties": false
         }
       },
-      "rubric_sha256": "766f264462f5a549fe8a89473d8afa1ad268d10460dfe9ce36324d49e3794efc"
+      "rubric_sha256": "766f264462f5a549fe8a89473d8afa1ad268d10460dfe9ce36324d49e3794efc",
+      "self_test": {
+        "gold": "{\"root_cause\": \"ok\", \"failing_files\": [\"ok\"], \"recommended_action\": \"ok\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }

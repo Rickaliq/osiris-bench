@@ -86,7 +86,35 @@
           "role": "coding_worker"
         }
       },
-      "rubric_sha256": "b7e3b6818c1d8e0ce79f20ae244d6e85c680487addf3a9aba8e6bfec3072a6ac"
+      "rubric_sha256": "b7e3b6818c1d8e0ce79f20ae244d6e85c680487addf3a9aba8e6bfec3072a6ac",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_run_benchmark_dry_run",
+              "type": "function",
+              "function": {
+                "name": "run_benchmark_dry_run",
+                "arguments": "{\"model_id\": \"demo-8b-q4\", \"role\": \"coding_worker\"}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

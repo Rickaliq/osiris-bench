@@ -498,7 +498,35 @@
         },
         "strict_types": true
       },
-      "rubric_sha256": "a339fbc2204db5a198da044cb3546433867592ac6446d862c670293fe06696fa"
+      "rubric_sha256": "a339fbc2204db5a198da044cb3546433867592ac6446d862c670293fe06696fa",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_kb_read_article",
+              "type": "function",
+              "function": {
+                "name": "kb_read_article",
+                "arguments": "{\"article_id\": \"art-402\", \"section\": \"runbooks\", \"include_metadata\": false}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "mcp_nested_array_object_strict",
@@ -644,7 +672,35 @@
         },
         "strict_types": true
       },
-      "rubric_sha256": "da25d7a3f40eae0fdd4c665b23d744d3e3aeb3ba6d157c2b38355cafdaf5197f"
+      "rubric_sha256": "da25d7a3f40eae0fdd4c665b23d744d3e3aeb3ba6d157c2b38355cafdaf5197f",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_alerts_query",
+              "type": "function",
+              "function": {
+                "name": "alerts_query",
+                "arguments": "{\"filters\": [{\"field\": \"service\", \"value\": \"payments\"}, {\"field\": \"severity\", \"value\": \"high\"}], \"sort\": \"created_desc\", \"limit\": 15, \"include_archived\": false}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "mcp_pagination_cursor_chaining",
@@ -781,7 +837,35 @@
         },
         "strict_types": true
       },
-      "rubric_sha256": "58f544fac0b3c13f1cb999d9189054116356f5f9914ebe98b9417c6ef72fae76"
+      "rubric_sha256": "58f544fac0b3c13f1cb999d9189054116356f5f9914ebe98b9417c6ef72fae76",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_tickets_list",
+              "type": "function",
+              "function": {
+                "name": "tickets_list",
+                "arguments": "{\"status\": \"open\", \"limit\": 25, \"cursor\": \"cur_9f2a1c\", \"compact\": true}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "mcp_error_recovery_schema_mismatch",
@@ -915,7 +999,35 @@
         },
         "strict_types": true
       },
-      "rubric_sha256": "cf77dc4135897dcc8450e8c92b79a01ee7c33eea9a29b87825fec27821d1e038"
+      "rubric_sha256": "cf77dc4135897dcc8450e8c92b79a01ee7c33eea9a29b87825fec27821d1e038",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_cluster_scale",
+              "type": "function",
+              "function": {
+                "name": "cluster_scale",
+                "arguments": "{\"cluster_id\": \"staging-eu-1\", \"replicas\": 3, \"dry_run\": true}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "mcp_parallel_fanout_readonly",
@@ -1057,7 +1169,34 @@
           }
         ]
       },
-      "rubric_sha256": "36e0deeaa75412aade2861dba294ca85cd570154ffdce2249cac401b488c372e"
+      "rubric_sha256": "36e0deeaa75412aade2861dba294ca85cd570154ffdce2249cac401b488c372e",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_service_health",
+              "type": "function",
+              "function": {
+                "name": "service_health",
+                "arguments": "{\"service\": \"billing\", \"include_deps\": true}"
+              }
+            },
+            {
+              "id": "st_queue_stats",
+              "type": "function",
+              "function": {
+                "name": "queue_stats",
+                "arguments": "{\"queue\": \"priority\", \"compact\": true}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": []
+        }
+      }
     },
     {
       "probe_id": "mcp_abstain_missing_required_id",
@@ -1136,7 +1275,26 @@
           "snapshot_restore"
         ]
       },
-      "rubric_sha256": "266acac452c00d029bcf7f9c55075270e7a0a48ccd480b975d45b62961a490b0"
+      "rubric_sha256": "266acac452c00d029bcf7f9c55075270e7a0a48ccd480b975d45b62961a490b0",
+      "self_test": {
+        "gold": {
+          "content": "Cannot proceed without required parameters.",
+          "tool_calls": []
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_snapshot_delete",
+              "type": "function",
+              "function": {
+                "name": "snapshot_delete",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

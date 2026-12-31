@@ -24,7 +24,13 @@ from osiris_bench.constants import (
     __version__,
 )
 from osiris_bench.explorer.builder import DEFAULT_HTML_OUT, render_explorer_html
-from osiris_bench.packs.registry import list_probe_packs, load_roles, load_suites, resolve_suite_packs
+from osiris_bench.packs.registry import (
+    list_probe_packs,
+    load_roles,
+    load_suites,
+    resolve_suite_packs,
+    verify_probe_packs,
+)
 from osiris_bench.pipeline import OsirisPipeline
 from osiris_bench.plugins import discover_runtime_adapters
 from osiris_bench.receipts.verify import verify_receipt_bundle
@@ -185,6 +191,21 @@ def main(argv: list[str] | None = None) -> int:
 
     p_verify = sub.add_parser("verify", help="Verify an existing receipt bundle directory offline.")
     p_verify.add_argument("run_dir", type=Path)
+
+    p_packs = sub.add_parser("packs", help="Inspect and verify declarative probe packs.")
+    packs_sub = p_packs.add_subparsers(dest="packs_cmd", required=True)
+    p_pver = packs_sub.add_parser(
+        "verify",
+        help="Verify probe pack schemas, rubric SHA-256, max_tokens hygiene, and self_test fixtures (0-GPU).",
+    )
+    p_pver.add_argument("targets", nargs="*", help="Pack IDs, JSON paths, or directories (defaults to all builtin/plugin packs).")
+    p_pver.add_argument("--require-self-test", action="store_true", default=False, help="Fail if any probe lacks self_test {gold, wrong}.")
+    p_pver.add_argument(
+        "--allow-hardcoded-max-tokens",
+        action="store_true",
+        default=False,
+        help="Do not fail on hardcoded max_tokens for non-budget_constrained probes.",
+    )
 
     p_match = sub.add_parser("match-role", help="Find highest-ranked VERIFIED run matching a role.")
     p_match.add_argument("--role", required=True)
@@ -386,6 +407,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "verify":
         res = verify_receipt_bundle(args.run_dir)
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+
+    if args.command == "packs" and args.packs_cmd == "verify":
+        res = verify_probe_packs(
+            args.targets or None,
+            require_self_test=bool(args.require_self_test),
+            strict_max_tokens=not bool(args.allow_hardcoded_max_tokens),
+        )
         _print_json(res)
         return 0 if res.get("ok") else 1
 

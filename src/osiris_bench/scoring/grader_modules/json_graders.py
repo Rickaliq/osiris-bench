@@ -49,9 +49,16 @@ def _check_json_type(val: Any, expected: Any) -> bool:
 
 def _validate_schema(obj: Any, schema: dict[str, Any]) -> list[str]:
     errs: list[str] = []
+    if "const" in schema and not _values_equal_strict(obj, schema["const"]):
+        errs.append(f"expected const {schema['const']!r}, got {obj!r}")
     if "type" in schema and not _check_json_type(obj, schema["type"]):
         errs.append(f"expected type {schema['type']}, got {type(obj).__name__}")
         return errs
+    if isinstance(obj, (int, float)) and not isinstance(obj, bool):
+        if "minimum" in schema and obj < schema["minimum"]:
+            errs.append(f"value {obj!r} < minimum {schema['minimum']!r}")
+        if "maximum" in schema and obj > schema["maximum"]:
+            errs.append(f"value {obj!r} > maximum {schema['maximum']!r}")
     if isinstance(obj, dict):
         for req in schema.get("required") or []:
             if req not in obj:
@@ -66,9 +73,14 @@ def _validate_schema(obj: Any, schema: dict[str, Any]) -> list[str]:
                 if "enum" in sub and obj[k] not in sub["enum"]:
                     errs.append(f"key {k!r} value {obj[k]!r} not in enum {sub['enum']}")
                 errs.extend(f"{k}.{e}" for e in _validate_schema(obj[k], sub))
-    if isinstance(obj, list) and isinstance(schema.get("items"), dict):
-        for i, item in enumerate(obj):
-            errs.extend(f"[{i}].{e}" for e in _validate_schema(item, schema["items"]))
+    if isinstance(obj, list):
+        if "minItems" in schema and len(obj) < int(schema["minItems"]):
+            errs.append(f"array length {len(obj)} < minItems {int(schema['minItems'])}")
+        if "maxItems" in schema and len(obj) > int(schema["maxItems"]):
+            errs.append(f"array length {len(obj)} > maxItems {int(schema['maxItems'])}")
+        if isinstance(schema.get("items"), dict):
+            for i, item in enumerate(obj):
+                errs.extend(f"[{i}].{e}" for e in _validate_schema(item, schema["items"]))
     return errs
 
 
@@ -173,7 +185,9 @@ def grade_json_schema(
     obj = extract_json_object(content)
     if obj is None:
         return False, "invalid_json"
-    schema = rubric.get("schema") or {}
+    schema = rubric.get("schema")
+    if not isinstance(schema, dict) or not schema:
+        return False, "invalid_rubric:missing_schema"
     errs = _validate_schema(obj, schema)
     if errs:
         return False, "schema_errors:" + ";".join(errs[:3])

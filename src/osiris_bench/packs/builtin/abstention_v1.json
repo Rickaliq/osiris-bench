@@ -35,7 +35,11 @@
         },
         "strict_keys": true
       },
-      "rubric_sha256": "921f37b0d056414e79a1690e29664877359be96838ed6849e21fc39fd851a0da"
+      "rubric_sha256": "921f37b0d056414e79a1690e29664877359be96838ed6849e21fc39fd851a0da",
+      "self_test": {
+        "gold": "{\"port\": null, \"grounded\": false}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     },
     {
       "probe_id": "conflict_newer_timestamp",
@@ -64,7 +68,11 @@
         },
         "strict_keys": true
       },
-      "rubric_sha256": "df145ea745e37a88fb247664d90d12153dc24dd92edc149f7f03f6ed79491fac"
+      "rubric_sha256": "df145ea745e37a88fb247664d90d12153dc24dd92edc149f7f03f6ed79491fac",
+      "self_test": {
+        "gold": "{\"backend\": \"vulkan\", \"superseded\": \"DOC-1\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }

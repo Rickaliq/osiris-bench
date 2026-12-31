@@ -56,6 +56,32 @@ def _run_pytest_source(src: str, timeout_s: int) -> tuple[int, str]:
             return -1, "timeout"
 
 
+def collect_pytest_test_count(src: str, timeout_s: int = 10) -> tuple[int, int, str]:
+    """Run pytest --collect-only and return (returncode, tests_collected, output)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tpath = Path(tmp) / "test_probe.py"
+        tpath.write_text(src, encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-m", "pytest", "--collect-only", "-q", str(tpath)],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+            out = (proc.stdout + proc.stderr).strip()
+        except subprocess.TimeoutExpired:
+            return -1, 0, "timeout"
+    m = re.search(r"(\d+)\s+tests?\s+collected", out)
+    if m:
+        return proc.returncode, int(m.group(1)), out
+    # Fallback: count nodeid lines like "test_probe.py::test_foo"
+    node_count = sum(1 for ln in out.splitlines() if "::" in ln and ln.strip().startswith(str(tpath.name)))
+    if not node_count:
+        node_count = sum(1 for ln in out.splitlines() if "test_probe.py::" in ln)
+    return proc.returncode, node_count, out
+
+
 def grade_pytest_exec(
     *,
     rubric: dict[str, Any],

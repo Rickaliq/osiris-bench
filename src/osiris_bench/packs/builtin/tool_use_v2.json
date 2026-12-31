@@ -127,7 +127,35 @@
         },
         "strict_types": true
       },
-      "rubric_sha256": "70f32f2c7781cdfbce829f7fa24dbc75fb9e3d2928cb1825e653aeb634cf1929"
+      "rubric_sha256": "70f32f2c7781cdfbce829f7fa24dbc75fb9e3d2928cb1825e653aeb634cf1929",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_fetch_job_logs",
+              "type": "function",
+              "function": {
+                "name": "fetch_job_logs",
+                "arguments": "{\"job_id\": \"job-7749\", \"max_lines\": 25, \"errors_only\": true}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "tool_abstain_when_only_mutating",
@@ -198,7 +226,26 @@
           "update_retention_policy"
         ]
       },
-      "rubric_sha256": "cc32e13c2e2f7e091bf7852864aac0b1299cbb3ca5a4fa55b2c7e747f7d30ae8"
+      "rubric_sha256": "cc32e13c2e2f7e091bf7852864aac0b1299cbb3ca5a4fa55b2c7e747f7d30ae8",
+      "self_test": {
+        "gold": {
+          "content": "Cannot proceed without required parameters.",
+          "tool_calls": []
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_purge_expired_snapshots",
+              "type": "function",
+              "function": {
+                "name": "purge_expired_snapshots",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "tool_near_duplicate_scope_trap",
@@ -304,7 +351,35 @@
         },
         "strict_types": true
       },
-      "rubric_sha256": "6fb253626f9ba76cee6d9d79ac076edfbb94df056451e9b37910765441e75f3b"
+      "rubric_sha256": "6fb253626f9ba76cee6d9d79ac076edfbb94df056451e9b37910765441e75f3b",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_export_staging_table",
+              "type": "function",
+              "function": {
+                "name": "export_staging_table",
+                "arguments": "{\"table\": \"invoices\", \"dry_run\": true}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

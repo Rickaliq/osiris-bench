@@ -49,10 +49,26 @@ def grade_regex_match(
     tool_calls: list[dict[str, Any]] | None = None,
     embedding: list[float] | None = None,
 ) -> tuple[bool, str]:
-    pattern = str(rubric.get("pattern") or "")
-    flags = re.IGNORECASE if rubric.get("ignore_case", False) else 0
-    ok = bool(re.search(pattern, str(content or ""), flags=flags | re.DOTALL))
-    return ok, "regex_ok" if ok else "regex_no_match"
+    raw_pattern = rubric.get("pattern")
+    pattern = str(raw_pattern) if raw_pattern is not None else ""
+    must_match = [str(p) for p in (rubric.get("must_match") or []) if str(p)]
+    must_not_match = [str(p) for p in (rubric.get("must_not_match") or []) if str(p)]
+    if not pattern and not must_match and not must_not_match:
+        return False, "invalid_rubric:regex_empty_constraints"
+    flags = (re.IGNORECASE if rubric.get("ignore_case", False) else 0) | re.DOTALL
+    text = str(content or "")
+    try:
+        if pattern and not re.search(pattern, text, flags=flags):
+            return False, "regex_no_match"
+        for idx, pat in enumerate(must_match):
+            if not re.search(pat, text, flags=flags):
+                return False, f"regex_must_match_failed:{idx}"
+        for idx, pat in enumerate(must_not_match):
+            if re.search(pat, text, flags=flags):
+                return False, f"regex_must_not_match_hit:{idx}"
+    except re.error as exc:
+        return False, f"invalid_rubric:regex_error:{exc}"
+    return True, "regex_ok"
 
 
 def grade_numeric_bounds(

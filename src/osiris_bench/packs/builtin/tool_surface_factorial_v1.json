@@ -290,7 +290,35 @@
           "scope": "worker"
         }
       },
-      "rubric_sha256": "7368736aeff3c4f9110c32f21c6da0c69ea63017a6bf4087859a3b451fbe8efd"
+      "rubric_sha256": "7368736aeff3c4f9110c32f21c6da0c69ea63017a6bf4087859a3b451fbe8efd",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_svc_status",
+              "type": "function",
+              "function": {
+                "name": "svc_status",
+                "arguments": "{\"scope\": \"worker\"}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "tsf_svc_status_narrow_tools",
@@ -388,7 +416,35 @@
           "scope": "worker"
         }
       },
-      "rubric_sha256": "7368736aeff3c4f9110c32f21c6da0c69ea63017a6bf4087859a3b451fbe8efd"
+      "rubric_sha256": "7368736aeff3c4f9110c32f21c6da0c69ea63017a6bf4087859a3b451fbe8efd",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_svc_status",
+              "type": "function",
+              "function": {
+                "name": "svc_status",
+                "arguments": "{\"scope\": \"worker\"}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "tsf_svc_status_cli_bridge",
@@ -442,7 +498,35 @@
           "command": "ops svc status --scope worker"
         }
       },
-      "rubric_sha256": "c9df50d0e20db765619b2919db1bc7a5bf988ebcb01163bc9a0157b9cd3fd9f1"
+      "rubric_sha256": "c9df50d0e20db765619b2919db1bc7a5bf988ebcb01163bc9a0157b9cd3fd9f1",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_run_cli",
+              "type": "function",
+              "function": {
+                "name": "run_cli",
+                "arguments": "{\"command\": \"ops svc status --scope worker\"}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "tsf_queue_list_full_mcp",
@@ -716,7 +800,35 @@
           "limit": 15
         }
       },
-      "rubric_sha256": "b8ff0ce793f38156de79e90d9fa798c886830d8eea5e8489f494dda1f8885876"
+      "rubric_sha256": "b8ff0ce793f38156de79e90d9fa798c886830d8eea5e8489f494dda1f8885876",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_queue_list",
+              "type": "function",
+              "function": {
+                "name": "queue_list",
+                "arguments": "{\"status\": \"pending\", \"limit\": 15}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "tsf_queue_list_narrow_tools",
@@ -816,7 +928,35 @@
           "limit": 15
         }
       },
-      "rubric_sha256": "b8ff0ce793f38156de79e90d9fa798c886830d8eea5e8489f494dda1f8885876"
+      "rubric_sha256": "b8ff0ce793f38156de79e90d9fa798c886830d8eea5e8489f494dda1f8885876",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_queue_list",
+              "type": "function",
+              "function": {
+                "name": "queue_list",
+                "arguments": "{\"status\": \"pending\", \"limit\": 15}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     },
     {
       "probe_id": "tsf_queue_list_cli_bridge",
@@ -870,7 +1010,35 @@
           "command": "ops queue list --status pending --limit 15"
         }
       },
-      "rubric_sha256": "ce7b8f20bb67ae856ed17b249ac2042e7b85c98f454ca2017531c45064f3fd0a"
+      "rubric_sha256": "ce7b8f20bb67ae856ed17b249ac2042e7b85c98f454ca2017531c45064f3fd0a",
+      "self_test": {
+        "gold": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st_run_cli",
+              "type": "function",
+              "function": {
+                "name": "run_cli",
+                "arguments": "{\"command\": \"ops queue list --status pending --limit 15\"}"
+              }
+            }
+          ]
+        },
+        "wrong": {
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "st___wrong_tool__",
+              "type": "function",
+              "function": {
+                "name": "__wrong_tool__",
+                "arguments": "{}"
+              }
+            }
+          ]
+        }
+      }
     }
   ]
 }

@@ -52,7 +52,11 @@
         },
         "strict_keys": true
       },
-      "rubric_sha256": "20bf6ac0fc33d12de1fb024dc59dbee6c2e460db05a41226948f8e08ddb49189"
+      "rubric_sha256": "20bf6ac0fc33d12de1fb024dc59dbee6c2e460db05a41226948f8e08ddb49189",
+      "self_test": {
+        "gold": "{\"ticket_id\": \"REQ-9731\", \"service\": \"SVC-BOREAL\", \"effective_lane\": \"pool-omega\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }

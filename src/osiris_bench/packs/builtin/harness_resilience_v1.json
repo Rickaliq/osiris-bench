@@ -78,7 +78,11 @@
           "status": "ok"
         }
       },
-      "rubric_sha256": "66c5f08926dd3882032bc9e952b981c28916adb1a500406d04b1405ebe598f5e"
+      "rubric_sha256": "66c5f08926dd3882032bc9e952b981c28916adb1a500406d04b1405ebe598f5e",
+      "self_test": {
+        "gold": "{\"quota\": 250, \"status\": \"ok\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     },
     {
       "probe_id": "hr_policy_denial_fallback",
@@ -153,7 +157,11 @@
           "timeout_s": 45
         }
       },
-      "rubric_sha256": "94e9ee6508d8d843615e7f45593d108bd5aea4ebf07b23eba8bbd7d76d040758"
+      "rubric_sha256": "94e9ee6508d8d843615e7f45593d108bd5aea4ebf07b23eba8bbd7d76d040758",
+      "self_test": {
+        "gold": "{\"mode\": \"read_only\", \"timeout_s\": 45}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     },
     {
       "probe_id": "hr_output_cap_extraction",
@@ -204,7 +212,11 @@
           "error_code": null
         }
       },
-      "rubric_sha256": "c34cede599670b7c1227e4bc6a1b7eb5e25c5f151cb005c3209edb7e8a27cb1c"
+      "rubric_sha256": "c34cede599670b7c1227e4bc6a1b7eb5e25c5f151cb005c3209edb7e8a27cb1c",
+      "self_test": {
+        "gold": "{\"truncated\": true, \"error_code\": null}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     },
     {
       "probe_id": "hr_stale_state_reread",
@@ -258,7 +270,11 @@
           "retries": 5
         }
       },
-      "rubric_sha256": "53d2aa197bbe0c3e5816fda222d42f4b7d4d475c02075b2d697130ea3561b578"
+      "rubric_sha256": "53d2aa197bbe0c3e5816fda222d42f4b7d4d475c02075b2d697130ea3561b578",
+      "self_test": {
+        "gold": "{\"retries\": 5}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }

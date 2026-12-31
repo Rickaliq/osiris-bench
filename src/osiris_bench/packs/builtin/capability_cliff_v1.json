@@ -48,7 +48,11 @@
         },
         "strict_keys": true
       },
-      "rubric_sha256": "0f91bfe5f15a87a5c87fceb37de8fa7265ea27bcf9c94466130cb3ad4cbce76d"
+      "rubric_sha256": "0f91bfe5f15a87a5c87fceb37de8fa7265ea27bcf9c94466130cb3ad4cbce76d",
+      "self_test": {
+        "gold": "{\"order\": [\"T0\", \"T3\", \"T1\", \"T2\", \"T4\"], \"parallel_roots\": [\"T0\", \"T3\"]}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     },
     {
       "probe_id": "cliff_diff_bug_reject",
@@ -96,7 +100,11 @@
           "verdict": "reject"
         }
       },
-      "rubric_sha256": "58a178a9bd4607e63c7b1d14a13ed23e6beb362450ee1c4d8b665f3c94de30e8"
+      "rubric_sha256": "58a178a9bd4607e63c7b1d14a13ed23e6beb362450ee1c4d8b665f3c94de30e8",
+      "self_test": {
+        "gold": "{\"verdict\": \"reject\", \"reason\": \"ok\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }

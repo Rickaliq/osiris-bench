@@ -62,7 +62,11 @@
           }
         ]
       },
-      "rubric_sha256": "625c77369f5eb3e513a62ff4298fa34259a37c4432d0ee78c276c9d270e8a793"
+      "rubric_sha256": "625c77369f5eb3e513a62ff4298fa34259a37c4432d0ee78c276c9d270e8a793",
+      "self_test": {
+        "gold": "```python\ndef test_sliding_window():\n    assert allow_request([0], 10, 10, 1) is True\n    assert allow_request([5], 10, 10, 1) is False\n    assert allow_request([15], 10, 10, 1) is True\n```",
+        "wrong": "```python\ndef test_sliding_window():\n    assert allow_request([5], 10, 10, 2) is True\n```"
+      }
     },
     {
       "probe_id": "bugfix_merge_intervals_pure",
@@ -89,7 +93,11 @@
         "require_substring": "def merge_intervals",
         "test_harness": "def test_merge_basic():\n    assert merge_intervals([[1, 3], [2, 6], [8, 10], [15, 18]]) == [[1, 6], [8, 10], [15, 18]]\ndef test_merge_unsorted_and_touching():\n    assert merge_intervals([[5, 7], [1, 3], [3, 5]]) == [[1, 7]]\ndef test_merge_contained_and_duplicates():\n    assert merge_intervals([[1, 10], [2, 4], [1, 10], [6, 8]]) == [[1, 10]]\ndef test_merge_empty_and_single():\n    assert merge_intervals([]) == []\n    assert merge_intervals([[4, 4]]) == [[4, 4]]\ndef test_merge_does_not_mutate_input():\n    inp = [[5, 8], [1, 3]]\n    snap = [list(x) for x in inp]\n    _ = merge_intervals(inp)\n    assert inp == snap\ndef test_merge_negative_coords():\n    assert merge_intervals([[-10, -5], [-6, -1], [0, 2]]) == [[-10, -1], [0, 2]]\n"
       },
-      "rubric_sha256": "e5f9b44eeddb4540ebbd31b2e804fca3b20f4fa5f8b8068f2be400f14ab1fe5e"
+      "rubric_sha256": "e5f9b44eeddb4540ebbd31b2e804fca3b20f4fa5f8b8068f2be400f14ab1fe5e",
+      "self_test": {
+        "gold": "```python\ndef merge_intervals(intervals):\n    if not intervals:\n        return []\n    items = sorted([list(x) for x in intervals], key=lambda x: x[0])\n    out = [items[0]]\n    for s, e in items[1:]:\n        if s <= out[-1][1]:\n            out[-1][1] = max(out[-1][1], e)\n        else:\n            out.append([s, e])\n    return out\n```",
+        "wrong": "```python\ndef merge_intervals(intervals):\n    return intervals\n```"
+      }
     },
     {
       "probe_id": "diff_review_subtle_reject",
@@ -119,7 +127,11 @@
         },
         "strict_keys": true
       },
-      "rubric_sha256": "d02695a51e3b094988fb94707ed089a7f1819e6dc98d556f2a587711c15302d1"
+      "rubric_sha256": "d02695a51e3b094988fb94707ed089a7f1819e6dc98d556f2a587711c15302d1",
+      "self_test": {
+        "gold": "{\"verdict\": \"reject\", \"category\": \"cache_collision\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     },
     {
       "probe_id": "diff_review_clean_approve",
@@ -149,7 +161,11 @@
         },
         "strict_keys": true
       },
-      "rubric_sha256": "4b9a2fd62a9e8fdba29e572d911156ff2ea139ff98c5743f4f7f5decfe638b50"
+      "rubric_sha256": "4b9a2fd62a9e8fdba29e572d911156ff2ea139ff98c5743f4f7f5decfe638b50",
+      "self_test": {
+        "gold": "{\"verdict\": \"approve\", \"category\": \"none\"}",
+        "wrong": "{\"__wrong__\": true}"
+      }
     }
   ]
 }
