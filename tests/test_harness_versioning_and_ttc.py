@@ -321,6 +321,7 @@ def test_nudge_retries_ttc_metrics_and_bare_model_separation(tmp_path: Path) -> 
         from osiris_bench.cli import _render_compare_markdown
         md = _render_compare_markdown(cmp_res)
         assert "# Osiris Stratified Run Comparison" in md
+        assert "| Cost (USD) |" in md
         assert "auto_on_recoverable:2" in md
         assert "grader_error_retry:2" in md
 
@@ -432,4 +433,65 @@ def test_preflight_fixes_cold_fit_preset_and_params_b() -> None:
     assert parse_params_b("example-lfm2-5-1-2b-q6-k") == 1.2
     assert parse_params_b("demo-7.5b-q4_k_m") == 7.5
     assert parse_params_b("example-27b-q3") == 27.0
+
+
+def test_render_compare_markdown_cost_column() -> None:
+    from osiris_bench.cli import _render_compare_markdown
+
+    cmp_res = {
+        "group_count": 1,
+        "allow_mixed_layers": False,
+        "groups": [
+            {
+                "pack_ids": ["demo-pack"],
+                "eval_layer": "bare_model",
+                "harness_id": "none",
+                "harness_version": "v1",
+                "nudge_policy": "none",
+                "nudge_retries_max": 0,
+                "config_profile_id": "unprofiled",
+                "runs": [
+                    {
+                        "run_id": "r-priced",
+                        "model_id": "m-priced",
+                        "pass_rate": 0.75,
+                        "resolved_accuracy": 0.75,
+                        "nudge_lift": 0.0,
+                        "mean_nudges": 0.0,
+                        "nudge_tokens_total": 0,
+                        "ttc_ms_mean": 123.4,
+                        "avg_decode_tps": 42.5,
+                        "cost_usd": 0.0125,
+                        "verdict": "VERIFIED",
+                    },
+                    {
+                        "run_id": "r-zero",
+                        "model_id": "m-zero",
+                        "cost_usd": 0.0,
+                        "verdict": "VERIFIED",
+                    },
+                    {
+                        "run_id": "r-none",
+                        "model_id": "m-none",
+                        "cost_usd": None,
+                        "verdict": "VERIFIED",
+                    },
+                    {
+                        "run_id": "r-bool",
+                        "model_id": "m-bool",
+                        "cost_usd": True,
+                        "verdict": "VERIFIED",
+                    },
+                ],
+            }
+        ],
+    }
+
+    md = _render_compare_markdown(cmp_res)
+    assert "| Run ID | Model | Acc (1st) | Resolved | Lift | Nudges (mean) | Nudge tok | Mean TTC | TPS | Cost (USD) | Verdict |" in md
+    assert "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|" in md
+    assert "| $0.0125 | `VERIFIED` |" in md
+    assert "| $0.0000 | `VERIFIED` |" in md
+    assert "| `r-none` | `m-none` | — | — | — | — | — | — ms | — | — | `VERIFIED` |" in md
+    assert "| `r-bool` | `m-bool` | — | — | — | — | — | — ms | — | — | `VERIFIED` |" in md
     assert parse_params_b("example-35b-a3b-q4") == 35.0

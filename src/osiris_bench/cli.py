@@ -62,17 +62,23 @@ def _render_compare_markdown(cmp_res: dict[str, Any]) -> str:
             lines.append(f"> Warning: {adv}")
         lines.append("")
         lines.append(
-            "| Run ID | Model | Acc (1st) | Resolved | Lift | Nudges (mean) | Nudge tok | Mean TTC | TPS | Verdict |"
+            "| Run ID | Model | Acc (1st) | Resolved | Lift | Nudges (mean) | Nudge tok | Mean TTC | TPS | Cost (USD) | Verdict |"
         )
-        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---|")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|")
         for r in g.get("runs") or []:
             def _fmt(val: Any, fmt: str = ".4f") -> str:
                 return format(float(val), fmt) if isinstance(val, (int, float)) and not isinstance(val, bool) else "—"
+            cost_val = r.get("cost_usd")
+            cost_str = (
+                f"${float(cost_val):.4f}"
+                if isinstance(cost_val, (int, float)) and not isinstance(cost_val, bool)
+                else "—"
+            )
             lines.append(
                 f"| `{r.get('run_id')}` | `{r.get('model_id')}` | {_fmt(r.get('pass_rate'))} | "
                 f"{_fmt(r.get('resolved_accuracy'))} | {_fmt(r.get('nudge_lift'))} | "
                 f"{_fmt(r.get('mean_nudges'), '.3f')} | {r.get('nudge_tokens_total') if r.get('nudge_tokens_total') is not None else '—'} | "
-                f"{_fmt(r.get('ttc_ms_mean'), '.1f')} ms | {_fmt(r.get('avg_decode_tps'), '.2f')} | `{r.get('verdict')}` |"
+                f"{_fmt(r.get('ttc_ms_mean'), '.1f')} ms | {_fmt(r.get('avg_decode_tps'), '.2f')} | {cost_str} | `{r.get('verdict')}` |"
             )
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
